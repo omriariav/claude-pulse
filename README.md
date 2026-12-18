@@ -245,7 +245,7 @@ Supports English city names, Hebrew names, zone-specific names (e.g., `Tel Aviv 
 |----------|--------|-------------|
 | `CLAUDE_PULSE_DENSITY` | `minimal` / `regular` / `heavy` / `taboola` | Override auto-detected density tier (`taboola` = opt-in slick single line); all tiers show Fable quota usage when Claude Code provides it |
 | `CLAUDE_PULSE_HIDE_COST` | `1` | Hide session cost (💰) in heavy/taboola mode — recommended for Max/Pro |
-| `CLAUDE_PULSE_HIDE_SPEND` | `1` | Hide the `day ~$X` segment (today's estimated AI spend, read from `~/.cache/spend-today/today.json`; shown only when the file's `day` is today in the timezone its `tz` field names and the file is at most 15 minutes old; `CLAUDE_PULSE_SPEND_FILE` overrides the path) |
+| `CLAUDE_PULSE_HIDE_SPEND` | `1` | Hide the `day ~$X` segment (today's estimated AI spend, read from `~/.cache/spend-today/today.json`; shown only when the file's `day` is today in the timezone its `tz` field names and the file is at most 15 minutes old, and hidden while a Red Alert banner is showing; `CLAUDE_PULSE_SPEND_FILE` overrides the path) |
 | `NO_COLOR` | (any) | Strip all ANSI color in `taboola` mode |
 | `CLAUDE_PULSE_HIDE_DIFF` | `1` | Hide git diff stats (📝) |
 | `CLAUDE_PULSE_DEBUG_RATE_LIMITS` | `1` | Write a one-shot, privacy-safe diagnostic of which `rate_limits` keys your Claude Code sends to `~/.cache/claude-pulse/rate-limits-debug.json` (capture time, Claude Code version, model id, key names only — no values, ids, or paths). Delete the file to capture again; `CLAUDE_PULSE_DEBUG_RATE_LIMITS_FILE` overrides the path |

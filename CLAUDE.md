@@ -56,7 +56,18 @@ Key alignment rules:
 - **Regular** line 2: `%2d` for 5h/7d/Fable
 - **Heavy** line 2: `%2d` for 5h, `%3d` for 7d/Fable, `%4s` for cost
 
-Env vars: `CLAUDE_PULSE_DENSITY` (minimal/regular/heavy/taboola), `CLAUDE_PULSE_HIDE_COST` (set to hide `💰` in heavy/taboola mode — recommended for Max/Pro users), `CLAUDE_PULSE_HIDE_DIFF` (set to hide `📝` git diff stats), `CLAUDE_PULSE_DEBUG_RATE_LIMITS=1` (one-shot privacy-safe dump of received rate-limit key names — see the Statusline JSON schema section)
+Env vars: `CLAUDE_PULSE_DENSITY` (minimal/regular/heavy/taboola), `CLAUDE_PULSE_HIDE_COST` (set to hide `💰` in heavy/taboola mode — recommended for Max/Pro users), `CLAUDE_PULSE_HIDE_DIFF` (set to hide `📝` git diff stats), `CLAUDE_PULSE_HIDE_SPEND` (set to hide the `day ~$X` spend segment), `CLAUDE_PULSE_SPEND_FILE` (spend cache path override), `CLAUDE_PULSE_DEBUG_RATE_LIMITS=1` (one-shot privacy-safe dump of received rate-limit key names — see the Statusline JSON schema section)
+
+### Daily spend segment (`day ~$X`)
+
+Shows today's estimated AI spend, read from a local cache file another tool writes (`~/.cache/spend-today/today.json`, written by `spend-today refresh`; path override `CLAUDE_PULSE_SPEND_FILE`). claude-pulse only reads it — one `jq` call, no transcript scanning, no network. Bash only (not in `claude-pulse.ps1`).
+
+- **Cache shape**: `{"v":1,"day":"YYYY-MM-DD","tz":"<IANA zone>","usd":<number>,"over":<bool>,"updated":"<ISO 8601>"}`. `usd` is floored to whole dollars.
+- **Shown only when** `.v == 1`, `.day` is today in the timezone `.tz` names (the *file's* zone, not the machine's), and `.updated` is at most 900 s old (and at most 300 s in the future). Missing, broken, stale or other-day file → nothing, silently.
+- **`.updated` formats**: `fromdateiso8601` alone accepts only `YYYY-MM-DDTHH:MM:SSZ`, so the `_ts` jq helper also parses fractional seconds and numeric offsets (`.123Z`, `+00:00`, `+0200`, `-05:30`) by regex and applies the offset. Anything else reads as epoch 0, which the age check rejects. Plain `Z` timestamps never touch the regex path (so a jq built without oniguruma still works for them).
+- **Hidden while a Red Alert banner is up** (`alert_segment` non-empty: active, pre-alert, all clear, recent) so the alert line is byte-identical to what it would be without a spend cache. It still shows beside the idle daemon indicator.
+- **Rendering**: dim `day ~$29`; red `day ~$312!` when the cache says `over` (soft cap — an indication only). In minimal/regular/heavy it is prepended to `alert_part`; taboola has its own `_tb_spend` segment between cost and alert.
+- **`CLAUDE_PULSE_HIDE_SPEND`** hides it. The test suite sandboxes `CLAUDE_PULSE_SPEND_FILE` and unsets the `CLAUDE_PULSE_HIDE_*` switches in `helpers.sh setup()` so the developer's real cache and settings can't leak into other suites.
 
 ### Git diff stats (v3.1.0)
 

@@ -12,6 +12,8 @@ strip() { sed $'s/\033\[[0-9;]*m//g'; }
 iso_ago() { date -u -r $(( $(date +%s) - $1 )) +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$(( $(date +%s) - $1 ))" +%Y-%m-%dT%H:%M:%SZ; }
 # write the cache: day usd over tz seconds-since-updated
 put() { echo "{\"v\":1,\"day\":\"$1\",\"tz\":\"${4:-Asia/Jerusalem}\",\"usd\":$2,\"cap\":300,\"over\":$3,\"updated\":\"$(iso_ago "${5:-30}")\",\"unpriced\":[]}" > "$SPEND_FILE"; }
+# write today's cache (usd 5, under the cap) with .updated given verbatim
+put_updated() { echo "{\"v\":1,\"day\":\"$TODAY\",\"tz\":\"Asia/Jerusalem\",\"usd\":5,\"cap\":300,\"over\":false,\"updated\":\"$1\",\"unpriced\":[]}" > "$SPEND_FILE"; }
 
 # density as $1; the cache file is the one the test wrote (CLAUDE_PULSE_SPEND_FILE)
 run_spend() {
@@ -71,9 +73,57 @@ echo "{\"v\":1,\"day\":\"$TODAY\",\"usd\":5,\"over\":false}" > "$SPEND_FILE"
 out=$(run_spend heavy)
 assert_not_contains "$out" 'day ~' "spend: a file without .tz and .updated shows nothing"
 
+# .updated in the other common ISO 8601 forms (fractional seconds, numeric offsets), each 30 s old
+Z30=$(iso_ago 30)
+put_updated "${Z30%Z}.123Z"
+out=$(run_spend heavy); assert_contains "$out" 'day ~$5' "spend: fractional seconds in .updated are accepted"
+put_updated "${Z30%Z}+00:00"
+out=$(run_spend heavy); assert_contains "$out" 'day ~$5' "spend: a +00:00 offset in .updated is accepted"
+put_updated "${Z30%Z}.123456+00:00"
+out=$(run_spend heavy); assert_contains "$out" 'day ~$5' "spend: fractional seconds with an offset are accepted"
+AHEAD=$(iso_ago $(( 30 - 7200 )))      # the same instant written as local time at +02:00
+put_updated "${AHEAD%Z}+02:00"
+out=$(run_spend heavy); assert_contains "$out" 'day ~$5' "spend: a +02:00 offset in .updated is accepted"
+put_updated "${AHEAD%Z}+0200"
+out=$(run_spend heavy); assert_contains "$out" 'day ~$5' "spend: a +0200 offset in .updated is accepted"
+BEHIND=$(iso_ago $(( 30 + 19800 )))    # the same instant written as local time at -05:30
+put_updated "${BEHIND%Z}-05:30"
+out=$(run_spend heavy); assert_contains "$out" 'day ~$5' "spend: a -05:30 offset in .updated is accepted"
+# the offset is applied, not dropped: these read as 2 h old and 2 h ahead
+put_updated "${Z30%Z}+02:00"
+out=$(run_spend heavy); assert_not_contains "$out" 'day ~' "spend: an offset that makes the cache 2 h ahead shows nothing"
+put_updated "${AHEAD%Z}.5Z"
+out=$(run_spend heavy); assert_not_contains "$out" 'day ~' "spend: a fractional timestamp 2 h ahead shows nothing"
+OLD=$(iso_ago 1000)
+put_updated "${OLD%Z}.123+00:00"
+out=$(run_spend heavy); assert_not_contains "$out" 'day ~' "spend: a fractional, offset timestamp 1000 s old shows nothing"
+put_updated "yesterday"
+out=$(run_spend heavy); assert_not_contains "$out" 'day ~' "spend: an unparseable .updated shows nothing"
+
+# the switch: shown without it, hidden with it, on the same input
 put "$TODAY" 5 false
-out=$(echo '{"cwd":"/test","model":{"id":"claude-opus-4-8"}}' | CLAUDE_PULSE_HIDE_SPEND=1 CLAUDE_PULSE_DENSITY=heavy CLAUDE_PULSE_SPEND_FILE="$SPEND_FILE" "$PULSE" 2>/dev/null | strip)
-assert_not_contains "$out" 'day ~' "spend: CLAUDE_PULSE_HIDE_SPEND hides it"
+for d in minimal regular heavy taboola; do
+    out=$(run_spend "$d")
+    assert_contains "$out" 'day ~$5' "spend: shown in $d before CLAUDE_PULSE_HIDE_SPEND is set"
+    out=$(CLAUDE_PULSE_HIDE_SPEND=1 run_spend "$d")
+    assert_not_contains "$out" 'day ~' "spend: CLAUDE_PULSE_HIDE_SPEND hides it in $d"
+done
+
+# a Red Alert banner takes the place: the line is the one it would be with no spend cache
+setup_mock_daemon
+export RED_ALERT_MODE="all"
+put "$TODAY" 312.9 true
+for d in minimal regular heavy taboola; do
+    rm -f "$RED_ALERT_STATE_FILE"
+    out=$(run_spend "$d")
+    assert_contains "$out" 'day ~$312!' "spend: shown beside the idle alert indicator in $d"
+    setup_mock_state "1" '["תל אביב - מרכז העיר"]'
+    out=$(run_spend "$d")
+    assert_contains "$out" 'MISSILES' "spend: the alert banner is shown in $d"
+    assert_not_contains "$out" 'day ~' "spend: hidden while an alert banner is up in $d"
+    assert_equals "$out" "$(CLAUDE_PULSE_HIDE_SPEND=1 run_spend "$d")" "spend: an alert line is unchanged by the spend cache in $d"
+done
+unset RED_ALERT_MODE
 
 cleanup
 report
