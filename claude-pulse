@@ -1096,6 +1096,63 @@ if [[ "$density" == "heavy" ]] && [[ -z "$CLAUDE_PULSE_HIDE_COST" ]] && [[ -n "$
     fi
 fi
 
+# Today's estimated AI spend (read-only). The cache is written by the workflows tool `spend-today refresh`; this script never scans transcripts.
+# Shown only when the file's "day" is today in the timezone the file names (".tz", Asia/Jerusalem: the owner's spend day) AND the file's ".updated" is at
+# most 900 s old (a stale file, for example after a failing refresh, shows nothing). A missing, unreadable, broken or old file shows nothing. Marked "!" and
+# red when the cache says it is over its soft cap, which is an indication only.
+# ".updated" is any common ISO 8601 UTC-or-offset form: fromdateiso8601 alone takes only "YYYY-MM-DDTHH:MM:SSZ", so fractional seconds (JS toISOString) and
+# numeric offsets (Python isoformat, `date -Iseconds`: "+00:00", "+0200") are parsed by hand; anything else reads as epoch 0, which the age check rejects.
+# Hidden while a Red Alert banner is up (alert_segment: active, pre-alert, all clear, recent), so the banner keeps the room and position it had without it.
+_sp_usd=""
+_sp_over=""
+if [[ -z "$CLAUDE_PULSE_HIDE_SPEND" && -z "$alert_segment" ]]; then
+    _sp_file="${CLAUDE_PULSE_SPEND_FILE:-$HOME/.cache/spend-today/today.json}"
+    if [[ -f "$_sp_file" ]]; then
+        _sp_vals=$(jq -r 'def _ts: . as $s | try ($s | fromdateiso8601) catch ([try ($s
+                | capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})T(?<t>[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})$")
+                | ("\(.d)T\(.t)Z" | fromdateiso8601)
+                  - (if .z == "Z" then 0 else (if .z[0:1] == "-" then -1 else 1 end) * ((.z[1:3] | tonumber) * 3600 + (.z[-2:] | tonumber) * 60) end))
+                catch empty] | .[0] // 0);
+            select(type == "object" and .v == 1 and (.usd | type) == "number" and (.day | type) == "string" and (.tz | type) == "string"
+                                  and (.updated | type) == "string")
+            | "\(.tz) \(.day) \(.usd | floor) \(.over == true) \(.updated | _ts) \(now | floor)"' "$_sp_file" 2>/dev/null)
+        if [[ "$_sp_vals" =~ ^([A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*)\ ([0-9]{4}-[0-9]{2}-[0-9]{2})\ ([0-9]+)\ (true|false)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+            _sp_tz="${BASH_REMATCH[1]}"; _sp_day="${BASH_REMATCH[3]}"
+            _sp_age=$(( BASH_REMATCH[7] - BASH_REMATCH[6] ))
+            if (( _sp_age <= 900 && _sp_age >= -300 )); then
+                _sp_day_ok=""
+                # A real zone is a regular file that starts with the TZif magic; a directory ("Asia") or another file there ("+VERSION",
+                # "leapseconds") is not one, and `date` treats it like any unknown name.
+                _sp_zone="${TZDIR:-/usr/share/zoneinfo}/${_sp_tz}"; _sp_magic=""
+                [[ -f "$_sp_zone" ]] && IFS= read -r -n 4 _sp_magic < "$_sp_zone" 2>/dev/null
+                if [[ "$_sp_magic" == "TZif" ]]; then
+                    [[ "$_sp_day" == "$(TZ="$_sp_tz" date +%Y-%m-%d 2>/dev/null)" ]] && _sp_day_ok=1
+                else
+                    # No zone file for this name (a typo, an abbreviation like "IST", or a host without tzdata). `date` would not fail: it would
+                    # print UTC, and comparing against the UTC date hides a correct cache for hours every day. So the day only has to be a date
+                    # that is "today" somewhere on Earth (UTC-12 .. UTC+14, POSIX TZ strings that need no tzdata); freshness does the rest.
+                    _sp_lo=$(TZ=UTC+12 date +%Y-%m-%d 2>/dev/null); _sp_hi=$(TZ=UTC-14 date +%Y-%m-%d 2>/dev/null)
+                    [[ -n "$_sp_lo" && -n "$_sp_hi" && ! "$_sp_day" < "$_sp_lo" && ! "$_sp_day" > "$_sp_hi" ]] && _sp_day_ok=1
+                fi
+                if [[ -n "$_sp_day_ok" ]]; then
+                    _sp_usd="${BASH_REMATCH[4]}"
+                    _sp_over="${BASH_REMATCH[5]}"
+                fi
+            fi
+        fi
+    fi
+fi
+# Other densities: it joins the alert part (shown wherever that is shown); taboola has its own segment below
+if [[ -n "$_sp_usd" && "$density" != "taboola" ]]; then
+    if [[ "$_sp_over" == "true" ]]; then
+        spend_part="${C_RED}day ~\$${_sp_usd}!${C_RESET}"
+    else
+        spend_part="${C_DIM}day ~\$${_sp_usd}${C_RESET}"
+    fi
+    case "$density" in minimal) _sp_sep=" ${SEP} " ;; heavy) _sp_sep=" · " ;; *) _sp_sep="  " ;; esac
+    alert_part="${spend_part}${alert_part:+${_sp_sep}${alert_part}}"
+fi
+
 # Output — density-aware formatting
 case "$density" in
     minimal)
@@ -1321,6 +1378,13 @@ case "$density" in
             _tb_cost="\$$(printf '%.2f' "$cost_usd")"
         fi
 
+        # Today's estimated AI spend (from the cache read above), red and marked "!" when over the soft cap
+        _tb_spend=""
+        if [[ -n "$_sp_usd" ]]; then
+            if [[ "$_sp_over" == "true" ]]; then _tb_spend="${T_RED}day ~\$${_sp_usd}!${T_RST}"
+            else                                 _tb_spend="${T_DIM}day ~\$${_sp_usd}${T_RST}"; fi
+        fi
+
         # Alert: keep full text for a real alert; compact the idle daemon line to its glyph
         _tb_alert=""
         if [[ -n "$alert_segment" ]]; then
@@ -1333,7 +1397,7 @@ case "$density" in
 
         # Join non-empty segments with " │ "
         _tb_out=""
-        for _tb_seg in "$_tb_dir" "$_tb_git" "$_tb_amq" "$_tb_model" "$_tb_ctx" "$_tb_rates" "$_tb_cost" "$_tb_alert" "$update_badge"; do
+        for _tb_seg in "$_tb_dir" "$_tb_git" "$_tb_amq" "$_tb_model" "$_tb_ctx" "$_tb_rates" "$_tb_cost" "$_tb_spend" "$_tb_alert" "$update_badge"; do
             [[ -z "$_tb_seg" ]] && continue
             [[ -n "$_tb_out" ]] && _tb_out="${_tb_out} ${T_SEP} "
             _tb_out="${_tb_out}${_tb_seg}"

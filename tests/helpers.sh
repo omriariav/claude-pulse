@@ -26,6 +26,15 @@ setup() {
     # Individual tests re-enable it per-invocation with an env prefix.
     export CLAUDE_PULSE_DEBUG_RATE_LIMITS=""
     export CLAUDE_PULSE_DEBUG_RATE_LIMITS_FILE="${TEST_TMPDIR}/rl-debug-sandbox.json"
+    # Hermetic against the dev's own statusline settings: an ambient
+    # CLAUDE_PULSE_HIDE_COST=1 (recommended for Max/Pro, so commonly set)
+    # failed "taboola: shows API cost". Tests that exercise a hide switch set
+    # it per-invocation with an env prefix.
+    unset CLAUDE_PULSE_HIDE_COST CLAUDE_PULSE_HIDE_DIFF CLAUDE_PULSE_HIDE_SPEND
+    # Sandbox the spend cache so a real ~/.cache/spend-today/today.json never
+    # adds a "day ~$X" segment to other suites' output. test_spend.sh points
+    # this at its own file per-invocation.
+    export CLAUDE_PULSE_SPEND_FILE="${TEST_TMPDIR}/no-spend-cache.json"
 }
 
 cleanup() {
@@ -33,6 +42,7 @@ cleanup() {
     unset RED_ALERT_CITIES RED_ALERT_MODE RED_ALERT_STATE_FILE RED_ALERT_PID_FILE
     unset CLAUDE_PULSE_CACHE_DIR
     unset CLAUDE_PULSE_DEBUG_RATE_LIMITS CLAUDE_PULSE_DEBUG_RATE_LIMITS_FILE
+    unset CLAUDE_PULSE_SPEND_FILE
 }
 
 # Run claude-pulse with minimal JSON input

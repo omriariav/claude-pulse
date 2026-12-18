@@ -8,8 +8,8 @@ PASS=0
 FAIL=0
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
-pass() { ((PASS++)); printf "  \033[32mPASS\033[0m %s\n" "$1"; }
-fail() { ((FAIL++)); printf "  \033[31mFAIL\033[0m %s\n" "$1"; }
+pass() { PASS=$((PASS + 1)); printf "  \033[32mPASS\033[0m %s\n" "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf "  \033[31mFAIL\033[0m %s\n" "$1"; }
 check() { if eval "$2"; then pass "$1"; else fail "$1 — $2"; fi; }
 
 # --- Setup isolated test environment ---
