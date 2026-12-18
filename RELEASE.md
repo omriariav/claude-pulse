@@ -1,5 +1,26 @@
 # Release Notes
 
+## v3.5.0 - Daily spend segment
+
+**Released:** December 18, 2026
+
+### Features
+
+- **`day ~$X` — today's estimated AI spend (#52)** — a new segment in minimal, regular, heavy, and `taboola` that shows today's estimated spend, read from a local cache file another tool writes (`~/.cache/spend-today/today.json`). claude-pulse only reads it: one `jq` call, no transcript scanning, no network. Dim `day ~$29` normally; red `day ~$312!` when the cache says it is over its soft cap (an indication only).
+  - **Cache shape**: `{"v":1,"day":"YYYY-MM-DD","tz":"<IANA zone>","usd":<number>,"over":<bool>,"updated":"<ISO 8601>"}`.
+  - **Shown only when it can be trusted** — the file's `day` is today in the timezone the file itself names, and `updated` is at most 15 minutes old. A missing, broken, stale, or other-day file shows nothing.
+  - **Timestamps** — `updated` accepts `...Z`, fractional seconds, and numeric offsets (`.123Z`, `+00:00`, `+0200`, `-05:30`), so JavaScript, Python, and `date -Iseconds` writers all work.
+  - **Unresolvable timezone** — a `tz` with no real zone file (a typo, an abbreviation like `IST`, a directory name like `Asia`, or a host without tzdata) no longer hides a fresh cache for hours a day: the day then only has to be today somewhere on Earth, and the freshness check does the rest.
+  - **Never competes with an alert** — hidden while a Red Alert banner is showing (active, pre-alert, all clear, recent), so an alert line is byte-identical with and without a spend cache.
+  - **`CLAUDE_PULSE_HIDE_SPEND=1`** hides the segment; **`CLAUDE_PULSE_SPEND_FILE`** overrides the cache path.
+  - **Bash only** — not in `claude-pulse.ps1`.
+
+### Tests
+
+- New `tests/test_spend.sh` (72 checks): all four densities, the over-cap marker, freshness, the file's own timezone, the timestamp forms, unresolvable timezones, the hide switch, and the alert rule.
+- `helpers.sh` sandboxes the spend cache path and unsets the `CLAUDE_PULSE_HIDE_*` switches, so a developer's real spend cache or an ambient `CLAUDE_PULSE_HIDE_COST=1` can no longer change other suites' results.
+- `tests/test_ota_update.sh` no longer exits on its first PASS under bash 4.1 or later (`((PASS++))` with `set -e`); the suite passes under macOS bash 3.2 and Homebrew bash 5.
+
 ## v3.4.2 - Fable payload truth + amq identity liveness
 
 **Released:** July 20, 2026

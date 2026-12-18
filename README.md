@@ -1,6 +1,6 @@
 # claude-pulse
 
-> Real-time token usage monitoring for Claude Code status line | **v3.4.2**
+> Real-time token usage monitoring for Claude Code status line | **v3.5.0**
 
 **claude-pulse** displays your current Claude Code token usage directly in your status line, helping you stay aware of context consumption without running `/context` manually.
 
@@ -20,6 +20,7 @@
 - ✅ **Git branch + PR** - Shows current branch and open PR number
 - ✅ **Git diff stats** - Files changed, insertions (+green), deletions (-red) with cyan file count
 - ✅ **Session cost** - Shows cumulative API cost in heavy mode (optional, for pay-per-use plans)
+- ✅ **Daily spend** - Optional `day ~$X` segment with today's estimated AI spend, read from a local cache file another tool writes (macOS/Linux; hidden when the file is missing, stale or from another day)
 - ✅ **Rate limits** - 5h/7d and model-scoped Fable usage visible when available, color-coded. Note: Claude Code ≤2.1.215 does not include the Fable quota in the statusline payload (even though `/usage` shows it), so that segment stays hidden until a Claude Code release exposes it — no update needed on our side
 - ✅ **Color-coded warnings** - Green → Yellow → Red as context usage increases (ANSI RGB)
 - ✅ **Interactive setup** - `/setup-statusline` walks you through density, cost, and Red Alert config
@@ -304,6 +305,7 @@ You can! But claude-pulse offers:
 
 | Version | Highlights |
 |---------|-----------|
+| **v3.5.0** | New `day ~$X` segment — today's estimated AI spend, read from a local cache file (`~/.cache/spend-today/today.json`) in all four Bash densities; red with `!` over the soft cap, hidden while a Red Alert banner is showing, `CLAUDE_PULSE_HIDE_SPEND` / `CLAUDE_PULSE_SPEND_FILE`; test suite no longer depends on the developer's shell settings or bash version |
 | **v3.4.2** | `taboola` amq identity now requires the launch record's `agent_pid` to be alive before trusting a tmux-pane-id match — a recycled pane id from a dead agent no longer shows a stale `amq:<profile>/<session>@<handle>` (degrades honestly to `amq:?`); label collapses `amq:<x>/<x>` to `amq:<x>` when profile equals session. Also: re-verified against Claude Code 2.1.207 **and** 2.1.215 that statusline payloads carry only 5h/7d (the Fable/overage buckets are parsed from headers but dropped by the serializer, so no model — including Fable — exposes them) — comments/docs corrected, Fable detection kept as future-proofing; one-shot privacy-safe `CLAUDE_PULSE_DEBUG_RATE_LIMITS=1` diagnostic; hardened jq parsing (a scalar or non-object `rate_limits` entry no longer blanks the whole statusline); PowerShell diagnostic parity (BOM-less UTF-8, invariant-culture timestamps, sorted keys, partial-write cleanup); hermetic test suite via `CLAUDE_PULSE_CACHE_DIR` sandbox |
 | **v3.4.0** | Optional, color-coded Fable weekly quota usage across minimal, regular, heavy, and `taboola` views, with Bash/PowerShell parity; capability-driven detection supports semantic keys, model-scope metadata, percentage/utilization payloads, and the current legacy fallback while hiding the segment when no separate quota exists |
 | **v3.3.1** | `taboola` mode now resolves the amq-squad identity of the **current pane** (`amq:<profile>/<session>@<handle>`) instead of the first/default profile on disk — precedence ladder (env launch-record → tmux pane-id → env/disk session → discovery), explicit `amq:?` marker when identity can't be proven, nested `AM_ROOT` layout support, bash/PowerShell parity |
