@@ -399,8 +399,9 @@ case "$density" in
     minimal) max_name=12 ;;
     regular) max_name=15 ;;
     heavy)   max_name=20 ;;
+    *)       max_name=0 ;;   # taboola shows no conversation name; without this the substring length below went negative (an error on stderr)
 esac
-if [[ -n "$conv_name" ]] && (( ${#conv_name} > max_name )); then
+if [[ -n "$conv_name" ]] && (( max_name > 2 && ${#conv_name} > max_name )); then
     conv_name="${conv_name:0:$((max_name - 2))}.."
 fi
 
@@ -1153,7 +1154,68 @@ if [[ -n "$_sp_usd" && "$density" != "taboola" ]]; then
     alert_part="${spend_part}${alert_part:+${_sp_sep}${alert_part}}"
 fi
 
+# Responsive wrap: when Claude Code tells us the terminal width, a row that would not fit is broken between segments onto extra rows, instead of
+# Claude Code cutting it off with "…". Claude Code exports the width as COLUMNS for each status line run and documents the usable width as four
+# columns less. Nothing else is trusted: `tput cols` answers 80 here (the script has no terminal), so with COLUMNS unset or not a positive number
+# nothing is wrapped and the output is exactly what it was. CLAUDE_PULSE_WRAP=off turns wrapping off.
+wrap_width=0
+if [[ "$CLAUDE_PULSE_WRAP" != "off" && "$COLUMNS" =~ ^[0-9]+$ ]] && (( 10#$COLUMNS > 4 )); then
+    wrap_width=$(( 10#$COLUMNS - 4 ))
+fi
+
+# Display width of $1 in terminal columns, into _vw. Colour codes take no room; a character outside the BMP (most emoji) takes two columns, as do
+# the two BMP emoji used here that have no variation selector (⚡ ✅). Counted on bytes under LC_ALL=C so the answer does not depend on the locale.
+_VW_80=$'\x80'; _VW_BF=$'\xbf'; _VW_F0=$'\xf0'; _VW_F4=$'\xf4'
+_vis_width() {
+    local s="$1" pre rest t old="${LC_ALL-__unset__}"
+    while [[ "$s" == *$'\033['* ]]; do
+        pre="${s%%$'\033['*}"; rest="${s#*$'\033['}"; s="${pre}${rest#*m}"
+    done
+    LC_ALL=C
+    t=${s//[$_VW_80-$_VW_BF]/}; _vw=${#t}                        # characters: every byte that is not a UTF-8 continuation byte
+    t=${s//[^$_VW_F0-$_VW_F4]/}; _vw=$(( _vw + ${#t} ))          # one more column for each 4-byte character
+    t=${s//⚡/}; t=${t//✅/}; _vw=$(( _vw + (${#s} - ${#t}) / 3 ))
+    if [[ "$old" == "__unset__" ]]; then unset LC_ALL; else LC_ALL="$old"; fi
+}
+
+# True when no colour is left open at the end of $1 (it has no colour code, or its last one is a reset).
+_sgr_closed() {
+    local s="$1" last
+    [[ "$s" != *$'\033['* ]] && return 0
+    last="${s##*$'\033['}"; last="${last%%m*}"
+    [[ -z "$last" || "$last" == "0" ]]
+}
+
+# Break row $1 between segments so that no row is wider than $3 columns; the result goes into _wrapped. Segments are what the preset's separator $2
+# joins. A separator inside a coloured span (the " · " inside an alert banner) is not a break point, so a banner is never split. A row that fits,
+# or that has nowhere to break, comes back unchanged; a single segment wider than the terminal is left for Claude Code to cut.
+_wrap_row() {
+    local row="$1" sep="$2" max="$3" rest cur="" head seg w sep_w line="" line_w=0 out=""
+    _vis_width "$row"
+    if (( _vw <= max )) || [[ "$row" != *"$sep"* ]]; then _wrapped="$row"; return; fi
+    _vis_width "$sep"; sep_w=$_vw
+    rest="$row"
+    while :; do
+        if [[ "$rest" == *"$sep"* ]]; then
+            head="${rest%%"$sep"*}"; rest="${rest#*"$sep"}"; cur="${cur}${head}"
+            if ! _sgr_closed "$cur"; then cur="${cur}${sep}"; continue; fi
+            seg="$cur"; cur=""
+        else
+            seg="${cur}${rest}"; rest=""; cur=""
+        fi
+        if [[ -n "$seg" ]]; then
+            _vis_width "$seg"; w=$_vw
+            if [[ -z "$line" ]]; then line="$seg"; line_w=$w
+            elif (( line_w + sep_w + w > max )); then out="${out}${line}"$'\n'; line="$seg"; line_w=$w
+            else line="${line}${sep}${seg}"; line_w=$(( line_w + sep_w + w )); fi
+        fi
+        [[ -z "$rest" && -z "$cur" ]] && break
+    done
+    _wrapped="${out}${line}"
+}
+
 # Output — density-aware formatting
+_render_statusline() {
 case "$density" in
     minimal)
         # Single line: │ separators, rates + alerts inline
@@ -1405,6 +1467,26 @@ case "$density" in
         printf '%s' "$_tb_out"
         ;;
 esac
+}
+
+if (( wrap_width > 0 )); then
+    # The separator each preset joins its segments with, exactly as it is printed
+    case "$density" in
+        minimal) _wrap_sep=" ${SEP} " ;;
+        regular) _wrap_sep="  " ;;
+        heavy)   _wrap_sep=" · " ;;
+        *)       if [[ -z "${NO_COLOR:-}" ]]; then _wrap_sep=$' \033[2m│\033[0m '; else _wrap_sep=" │ "; fi ;;
+    esac
+    _rendered=$(_render_statusline)
+    _wrapped_all=""
+    while IFS= read -r _row || [[ -n "$_row" ]]; do
+        _wrap_row "$_row" "$_wrap_sep" "$wrap_width"
+        _wrapped_all="${_wrapped_all}${_wrapped_all:+$'\n'}${_wrapped}"
+    done <<< "$_rendered"
+    printf '%s' "$_wrapped_all"
+else
+    _render_statusline
+fi
 
 # Always exit success — a non-zero exit makes Claude Code render an empty statusline
 exit 0

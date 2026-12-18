@@ -35,6 +35,10 @@ setup() {
     # adds a "day ~$X" segment to other suites' output. test_spend.sh points
     # this at its own file per-invocation.
     export CLAUDE_PULSE_SPEND_FILE="${TEST_TMPDIR}/no-spend-cache.json"
+    # An exported COLUMNS (Claude Code sets one for the commands it runs) would
+    # make rows wrap and split the text other suites assert on. test_wrap.sh
+    # sets the width per-invocation.
+    unset COLUMNS CLAUDE_PULSE_WRAP
 }
 
 cleanup() {

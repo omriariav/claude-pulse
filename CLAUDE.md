@@ -52,11 +52,22 @@ Three tiers auto-detected from terminal width, overridable with `CLAUDE_PULSE_DE
     4. **Discovery fallback** — only when no current identity is provable. A single configured profile shows its workstream as context (`amq:<workstream>`, no `@handle`); multiple profiles with no proof → `amq:?` (degraded marker). Never silently picks the first profile.
     - Base root = `$AM_BASE_ROOT` else the nearest `.agent-mail` walking up from `cwd`; the squad config dir is the nearest `.amq-squad`. The common live-pane path costs ~1 `jq` (reads one `launch.json`) and **no** `amq` subprocess; `amq env` only runs in the tier-3 fallback.
 
+### Responsive wrap (all densities)
+
+When a rendered row is wider than the terminal, it is broken **between segments** onto extra rows instead of Claude Code cutting it off with `…` (the motivating case: `taboola` in a ~47-column phone terminal). One generic mechanism serves every density.
+
+- **Width source: `COLUMNS` only.** Claude Code exports the terminal width as `COLUMNS` for each status line run and documents the usable width as **`COLUMNS - 4`** (`wrap_width`). `tput cols` is *not* trusted for wrapping: the script has no terminal, so it answers the terminfo default (80). With `COLUMNS` unset or not a positive integer (`0`, `abc`, older Claude Code) nothing is wrapped. `CLAUDE_PULSE_WRAP=off` disables it.
+- **Byte-identical when not wrapping.** The density `case` lives in `_render_statusline`. With `wrap_width == 0` it is called directly, exactly as before. Otherwise its output is captured (one subshell) and each row goes through `_wrap_row`; a row that fits is returned unchanged.
+- **`_wrap_row row sep max`** splits a row at the density's separator exactly as printed (minimal `" ${SEP} "`, regular two spaces, heavy `" · "`, taboola the dim `│`, or plain `" │ "` under `NO_COLOR`) and greedily repacks the segments; the separator at a break is dropped. A separator **inside an open colour span** is not a break point (`_sgr_closed`: the text so far has no SGR code, or its last one is a reset), which is what keeps an alert banner (`MISSILES · city · city`, heavy's own separator inside a red background) whole. A single segment wider than the terminal is left for Claude Code to cut.
+- **`_vis_width`** measures display columns without a subprocess: strips SGR codes, then counts under a temporary `LC_ALL=C` so the result is locale-independent — every byte that is not a UTF-8 continuation byte is one column, each 4-byte character (most emoji) one more, plus the two BMP emoji printed here that have no variation selector (`⚡`, `✅`). Emoji with VS16 (`✈️ ⚠️ ☢️`) come out as two because the selector counts as one. CJK text (3-byte, double width) is under-counted; such a row can still be cut by Claude Code, as before.
+- Alignment padding in regular/heavy (`%2d`, `%4s`) is designed for the two-row form and is kept as-is on wrapped rows.
+- Bash only (not in `claude-pulse.ps1`).
+
 Key alignment rules:
 - **Regular** line 2: `%2d` for 5h/7d/Fable
 - **Heavy** line 2: `%2d` for 5h, `%3d` for 7d/Fable, `%4s` for cost
 
-Env vars: `CLAUDE_PULSE_DENSITY` (minimal/regular/heavy/taboola), `CLAUDE_PULSE_HIDE_COST` (set to hide `💰` in heavy/taboola mode — recommended for Max/Pro users), `CLAUDE_PULSE_HIDE_DIFF` (set to hide `📝` git diff stats), `CLAUDE_PULSE_HIDE_SPEND` (set to hide the `day ~$X` spend segment), `CLAUDE_PULSE_SPEND_FILE` (spend cache path override), `CLAUDE_PULSE_DEBUG_RATE_LIMITS=1` (one-shot privacy-safe dump of received rate-limit key names — see the Statusline JSON schema section)
+Env vars: `CLAUDE_PULSE_DENSITY` (minimal/regular/heavy/taboola), `CLAUDE_PULSE_HIDE_COST` (set to hide `💰` in heavy/taboola mode — recommended for Max/Pro users), `CLAUDE_PULSE_HIDE_DIFF` (set to hide `📝` git diff stats), `CLAUDE_PULSE_HIDE_SPEND` (set to hide the `day ~$X` spend segment), `CLAUDE_PULSE_SPEND_FILE` (spend cache path override), `CLAUDE_PULSE_WRAP` (`off` disables responsive wrapping), `CLAUDE_PULSE_DEBUG_RATE_LIMITS=1` (one-shot privacy-safe dump of received rate-limit key names — see the Statusline JSON schema section)
 
 ### Daily spend segment (`day ~$X`)
 
