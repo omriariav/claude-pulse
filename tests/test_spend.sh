@@ -61,6 +61,23 @@ out=$(run_spend heavy); assert_not_contains "$out" 'day ~' "spend: a day that is
 put "$TODAY" 7 false "Not/A Zone; echo x"
 out=$(run_spend heavy); assert_not_contains "$out" 'day ~' "spend: a malformed timezone shows nothing"
 
+# a timezone name with no zone file (typo, abbreviation, host without tzdata): `date` would silently answer in UTC, so the day is
+# not compared against it; it only has to be today somewhere on Earth. At any moment DAY_A or DAY_B differs from the UTC date.
+put "$DAY_A" 7 false "Nowhere/Nozone"
+out=$(run_spend heavy); assert_contains "$out" 'day ~$7' "spend: an unknown timezone still shows a fresh cache (day at UTC+14)"
+put "$DAY_B" 7 false "Nowhere/Nozone"
+out=$(run_spend heavy); assert_contains "$out" 'day ~$7' "spend: an unknown timezone still shows a fresh cache (day at UTC-12)"
+put "$TODAY" 7 false "IST"
+out=$(run_spend taboola); assert_contains "$out" 'day ~$7' "spend: a timezone abbreviation still shows a fresh cache"
+put 2000-01-01 7 false "Nowhere/Nozone"
+out=$(run_spend heavy); assert_not_contains "$out" 'day ~' "spend: an unknown timezone with a day that is today nowhere shows nothing"
+put 2999-01-01 7 false "Nowhere/Nozone"
+out=$(run_spend heavy); assert_not_contains "$out" 'day ~' "spend: an unknown timezone with a future day shows nothing"
+put "$TODAY" 7 false "Nowhere/Nozone" 1000
+out=$(run_spend heavy); assert_not_contains "$out" 'day ~' "spend: an unknown timezone with a cache 1000 s old shows nothing"
+out=$(put "$TODAY" 7 false Asia/Jerusalem; TZDIR="${TEST_TMPDIR}/no-tzdata" run_spend heavy)
+assert_contains "$out" 'day ~$7' "spend: a host without a timezone database still shows a fresh cache"
+
 rm -f "$SPEND_FILE"
 out=$(run_spend heavy)
 assert_not_contains "$out" 'day ~' "spend: no file shows nothing"

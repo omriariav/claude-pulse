@@ -1117,10 +1117,23 @@ if [[ -z "$CLAUDE_PULSE_HIDE_SPEND" && -z "$alert_segment" ]]; then
                                   and (.updated | type) == "string")
             | "\(.tz) \(.day) \(.usd | floor) \(.over == true) \(.updated | _ts) \(now | floor)"' "$_sp_file" 2>/dev/null)
         if [[ "$_sp_vals" =~ ^([A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*)\ ([0-9]{4}-[0-9]{2}-[0-9]{2})\ ([0-9]+)\ (true|false)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+            _sp_tz="${BASH_REMATCH[1]}"; _sp_day="${BASH_REMATCH[3]}"
             _sp_age=$(( BASH_REMATCH[7] - BASH_REMATCH[6] ))
-            if [[ "${BASH_REMATCH[3]}" == "$(TZ="${BASH_REMATCH[1]}" date +%Y-%m-%d 2>/dev/null)" ]] && (( _sp_age <= 900 && _sp_age >= -300 )); then
-                _sp_usd="${BASH_REMATCH[4]}"
-                _sp_over="${BASH_REMATCH[5]}"
+            if (( _sp_age <= 900 && _sp_age >= -300 )); then
+                _sp_day_ok=""
+                if [[ -e "${TZDIR:-/usr/share/zoneinfo}/${_sp_tz}" ]]; then
+                    [[ "$_sp_day" == "$(TZ="$_sp_tz" date +%Y-%m-%d 2>/dev/null)" ]] && _sp_day_ok=1
+                else
+                    # No zone file for this name (a typo, an abbreviation like "IST", or a host without tzdata). `date` would not fail: it would
+                    # print UTC, and comparing against the UTC date hides a correct cache for hours every day. So the day only has to be a date
+                    # that is "today" somewhere on Earth (UTC-12 .. UTC+14, POSIX TZ strings that need no tzdata); freshness does the rest.
+                    _sp_lo=$(TZ=UTC+12 date +%Y-%m-%d 2>/dev/null); _sp_hi=$(TZ=UTC-14 date +%Y-%m-%d 2>/dev/null)
+                    [[ -n "$_sp_lo" && -n "$_sp_hi" && ! "$_sp_day" < "$_sp_lo" && ! "$_sp_day" > "$_sp_hi" ]] && _sp_day_ok=1
+                fi
+                if [[ -n "$_sp_day_ok" ]]; then
+                    _sp_usd="${BASH_REMATCH[4]}"
+                    _sp_over="${BASH_REMATCH[5]}"
+                fi
             fi
         fi
     fi
