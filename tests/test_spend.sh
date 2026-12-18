@@ -69,6 +69,13 @@ put "$DAY_B" 7 false "Nowhere/Nozone"
 out=$(run_spend heavy); assert_contains "$out" 'day ~$7' "spend: an unknown timezone still shows a fresh cache (day at UTC-12)"
 put "$TODAY" 7 false "IST"
 out=$(run_spend taboola); assert_contains "$out" 'day ~$7' "spend: a timezone abbreviation still shows a fresh cache"
+# a name that exists in the timezone database's folder but is not a zone: a directory, and a plain file (macOS has "+VERSION")
+for z in Asia +VERSION; do
+    put "$DAY_A" 7 false "$z"
+    out=$(run_spend heavy); assert_contains "$out" 'day ~$7' "spend: the non-zone name $z still shows a fresh cache (day at UTC+14)"
+    put "$DAY_B" 7 false "$z"
+    out=$(run_spend heavy); assert_contains "$out" 'day ~$7' "spend: the non-zone name $z still shows a fresh cache (day at UTC-12)"
+done
 put 2000-01-01 7 false "Nowhere/Nozone"
 out=$(run_spend heavy); assert_not_contains "$out" 'day ~' "spend: an unknown timezone with a day that is today nowhere shows nothing"
 put 2999-01-01 7 false "Nowhere/Nozone"

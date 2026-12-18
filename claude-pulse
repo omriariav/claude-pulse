@@ -1121,7 +1121,11 @@ if [[ -z "$CLAUDE_PULSE_HIDE_SPEND" && -z "$alert_segment" ]]; then
             _sp_age=$(( BASH_REMATCH[7] - BASH_REMATCH[6] ))
             if (( _sp_age <= 900 && _sp_age >= -300 )); then
                 _sp_day_ok=""
-                if [[ -e "${TZDIR:-/usr/share/zoneinfo}/${_sp_tz}" ]]; then
+                # A real zone is a regular file that starts with the TZif magic; a directory ("Asia") or another file there ("+VERSION",
+                # "leapseconds") is not one, and `date` treats it like any unknown name.
+                _sp_zone="${TZDIR:-/usr/share/zoneinfo}/${_sp_tz}"; _sp_magic=""
+                [[ -f "$_sp_zone" ]] && IFS= read -r -n 4 _sp_magic < "$_sp_zone" 2>/dev/null
+                if [[ "$_sp_magic" == "TZif" ]]; then
                     [[ "$_sp_day" == "$(TZ="$_sp_tz" date +%Y-%m-%d 2>/dev/null)" ]] && _sp_day_ok=1
                 else
                     # No zone file for this name (a typo, an abbreviation like "IST", or a host without tzdata). `date` would not fail: it would
