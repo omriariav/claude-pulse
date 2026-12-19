@@ -1,5 +1,28 @@
 # Release Notes
 
+## v3.6.0 - Responsive wrapping
+
+**Released:** December 19, 2026
+
+### Features
+
+- **Rows wrap instead of being cut off (#53)** — on a narrow terminal (a phone, a split pane) a row that does not fit is broken between segments onto extra rows, instead of Claude Code cutting it off with `…`. Works in minimal, regular, heavy, and `taboola`.
+  - **Width comes from Claude Code** — it passes the terminal width as `COLUMNS` for each status line run; the usable width is `COLUMNS - 4`. Without a usable `COLUMNS` (unset, `0`, not a number, older Claude Code) nothing is wrapped.
+  - **Unchanged when everything fits** — a row that fits is printed byte-for-byte as before.
+  - **Breaks only between segments** — at the layout's own separator, never inside a coloured span, so a Red Alert banner (`MISSILES · city · city`) stays whole. A single segment wider than the terminal is left as is.
+  - **Emoji counted as two columns** — width is measured without a subprocess and independent of the locale. Double-width CJK text is under-counted, so such a row can still be cut.
+  - **`CLAUDE_PULSE_WRAP=off`** turns wrapping off.
+  - **Bash only** — not in `claude-pulse.ps1`.
+
+### Bug Fixes
+
+- **`taboola` with a named session no longer prints `substring expression < 0`** on stderr (the session-name length cap had no value in that layout).
+
+### Tests
+
+- New `tests/test_wrap.sh` (63 checks): unchanged output when not wrapping, 47-column wrapping in all four densities, the exact `COLUMNS - 4` boundary, emoji width, locale independence, the alert banner kept whole, and invalid `COLUMNS` values.
+- `helpers.sh` unsets `COLUMNS` and `CLAUDE_PULSE_WRAP`, so the width of the developer's own terminal cannot change other suites' results.
+
 ## v3.5.0 - Daily spend segment
 
 **Released:** December 18, 2026

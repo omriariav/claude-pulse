@@ -1,6 +1,6 @@
 # claude-pulse
 
-> Real-time token usage monitoring for Claude Code status line | **v3.5.0**
+> Real-time token usage monitoring for Claude Code status line | **v3.6.0**
 
 **claude-pulse** displays your current Claude Code token usage directly in your status line, helping you stay aware of context consumption without running `/context` manually.
 
@@ -307,6 +307,7 @@ You can! But claude-pulse offers:
 
 | Version | Highlights |
 |---------|-----------|
+| **v3.6.0** | Responsive wrapping — on a narrow terminal (a phone, a split pane) a row that does not fit breaks between segments onto extra rows instead of being cut off with `…`, in all four Bash densities; uses the width Claude Code passes (`COLUMNS`), keeps a Red Alert banner whole, output unchanged when everything fits; `CLAUDE_PULSE_WRAP=off` turns it off; `taboola` no longer prints a `substring expression` error when the session has a name |
 | **v3.5.0** | New `day ~$X` segment — today's estimated AI spend, read from a local cache file (`~/.cache/spend-today/today.json`) in all four Bash densities; red with `!` over the soft cap, hidden while a Red Alert banner is showing, `CLAUDE_PULSE_HIDE_SPEND` / `CLAUDE_PULSE_SPEND_FILE`; test suite no longer depends on the developer's shell settings or bash version |
 | **v3.4.2** | `taboola` amq identity now requires the launch record's `agent_pid` to be alive before trusting a tmux-pane-id match — a recycled pane id from a dead agent no longer shows a stale `amq:<profile>/<session>@<handle>` (degrades honestly to `amq:?`); label collapses `amq:<x>/<x>` to `amq:<x>` when profile equals session. Also: re-verified against Claude Code 2.1.207 **and** 2.1.215 that statusline payloads carry only 5h/7d (the Fable/overage buckets are parsed from headers but dropped by the serializer, so no model — including Fable — exposes them) — comments/docs corrected, Fable detection kept as future-proofing; one-shot privacy-safe `CLAUDE_PULSE_DEBUG_RATE_LIMITS=1` diagnostic; hardened jq parsing (a scalar or non-object `rate_limits` entry no longer blanks the whole statusline); PowerShell diagnostic parity (BOM-less UTF-8, invariant-culture timestamps, sorted keys, partial-write cleanup); hermetic test suite via `CLAUDE_PULSE_CACHE_DIR` sandbox |
 | **v3.4.0** | Optional, color-coded Fable weekly quota usage across minimal, regular, heavy, and `taboola` views, with Bash/PowerShell parity; capability-driven detection supports semantic keys, model-scope metadata, percentage/utilization payloads, and the current legacy fallback while hiding the segment when no separate quota exists |
