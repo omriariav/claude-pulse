@@ -1,5 +1,31 @@
 # Release Notes
 
+## v3.7.0 - Reset times and session duration
+
+**Released:** December 30, 2026
+
+### Features
+
+- **See when a limit resets (#36)** — from 50% use, `5h` and `7d` show the time left until the reset: `5h:82% (1h20m)`, `7d:71% (2d4h)`. `CLAUDE_PULSE_HIDE_RESET=1` hides it.
+- **See how long the session has been running (#37)** — `⏱ 1h23m`, or just `1h23m` in minimal and `taboola`. After a resume the time continues from the previous total, without the time in between. `CLAUDE_PULSE_HIDE_DURATION=1` hides it.
+- Both work in all four densities and in `claude-pulse.ps1`. If Claude Code does not send a value, or sends an invalid one, that time is left out.
+
+### Windows
+
+- **Windows PowerShell 5.1** — `claude-pulse.ps1` no longer uses syntax that 5.1 can't parse.
+- **Narrow terminals** — rows that show a reset time or the session duration now wrap in `claude-pulse.ps1` too. `CLAUDE_PULSE_WRAP=off` turns this off.
+- **Update by hand** — automatic updates do not cover the Windows script. Copy the new `claude-pulse.ps1` as described in the README.
+
+### Known limits
+
+- In minimal, both reset times together need a terminal up to about 37 columns wide. On a narrower one that row can be cut off.
+- In Windows PowerShell 5.1, git diff statistics and Red Alert may still fail. The new Windows tests do not cover them.
+
+### Tests
+
+- New `tests/test_timing.sh` (112 checks) for both times in all four densities.
+- New `tests/test_timing.ps1`: CI runs the Windows script on Windows, in PowerShell 5.1 and 7.
+
 ## v3.6.0 - Responsive wrapping
 
 **Released:** December 19, 2026
