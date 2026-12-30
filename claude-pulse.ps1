@@ -784,6 +784,68 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
     }
 }
 
+function Test-PulseTimeValue($Value) {
+    # Reject strings, arrays and booleans rather than coercing them to numbers.
+    return (($Value -is [int] -or $Value -is [long] -or $Value -is [double]) -and
+        $Value -ge 0 -and $Value -le 9007199254740991 -and $Value -eq [math]::Floor([double]$Value))
+}
+
+function Format-PulseTime([long]$Minutes) {
+    if ($Minutes -lt 1) { return '<1m' }
+    if ($Minutes -lt 60) { return "${Minutes}m" }
+    $hours = [math]::Floor($Minutes / 60)
+    if ($hours -lt 24) {
+        if ($Minutes % 60 -eq 0) { return "${hours}h" }
+        return "${hours}h$($Minutes % 60)m"
+    }
+    $days = [math]::Floor($hours / 24)
+    if ($hours % 24 -eq 0) { return "${days}d" }
+    return "${days}d$($hours % 24)h"
+}
+
+function Get-PulseCountdown($Window, $Clock) {
+    if ($env:CLAUDE_PULSE_HIDE_RESET -or $null -eq $Window -or $Window -is [array]) { return '' }
+    $stamp = $Window.resets_at
+    $used = $Window.used_percentage
+    if (-not ($used -is [int] -or $used -is [long] -or $used -is [double]) -or $used -lt 50 -or
+        -not (Test-PulseTimeValue $stamp) -or $stamp -le $Clock -or $stamp -gt 253402300799) { return '' }
+    $minutes = [math]::Floor(($stamp - $Clock) / 60)
+    return " ($(Format-PulseTime $minutes))"
+}
+
+$pulseClock = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$reset5 = Get-PulseCountdown $data.rate_limits.five_hour $pulseClock
+$reset7 = Get-PulseCountdown $data.rate_limits.seven_day $pulseClock
+$duration = ''
+if (-not $env:CLAUDE_PULSE_HIDE_DURATION -and $data.cost -isnot [array] -and
+    (Test-PulseTimeValue $data.cost.total_duration_ms)) {
+    $duration = Format-PulseTime ([math]::Floor($data.cost.total_duration_ms / 60000))
+    if ($env:CLAUDE_PULSE_DENSITY -notin @('minimal', 'taboola')) { $duration = "⏱ $duration" }
+}
+
+# Keep the legacy layout when no timer is visible. Wrap only at segment
+# boundaries so the space before a countdown never becomes a line break.
+$wrapAt = 0
+if (($reset5 -or $reset7 -or $duration) -and $env:CLAUDE_PULSE_WRAP -ne 'off' -and
+    $env:COLUMNS -match '^[0-9]+$' -and [int]::TryParse($env:COLUMNS, [ref]$wrapAt)) {
+    $wrapAt -= 4
+}
+function Join-PulseRow([string[]]$Segments, [string]$Separator) {
+    if ($wrapAt -le 0) { return ($Segments -join $Separator) }
+    $row = ''
+    $result = ''
+    foreach ($part in $Segments) {
+        $candidate = if ($row) { $row + $Separator + $part } else { $part }
+        # UTF-16 counts most emoji twice. Allow an extra column for BMP icons.
+        $plain = $candidate -replace '\x1b\[[0-9;]*m', '' -replace '[⚡✅⏱]', 'xx'
+        if ($row -and $plain.Length -gt $wrapAt) {
+            $result += "$row`n"
+            $row = $part
+        } else { $row = $candidate }
+    }
+    return $result + $row
+}
+
 # Taboola density — single line, reference's 16-color ANSI palette (theme-adaptive),
 # NO_COLOR honored. Mirrors the bash `taboola` branch. Opt-in via CLAUDE_PULSE_DENSITY=taboola.
 if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
@@ -891,13 +953,13 @@ if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
     if ($null -ne $rate_5h -and "$rate_5h" -ne "" -and [double]::TryParse("$rate_5h", [ref]$rate5Parsed)) {
         $r5 = [int][math]::Floor($rate5Parsed)
         $c5 = if ($r5 -ge 80) { $tRed } elseif ($r5 -ge 50) { $tYel } else { $tGrn }
-        $rateParts += "${c5}5h:$r5%$tRst"
+        $rateParts += "${c5}5h:$r5%$reset5$tRst"
     }
     $rate7Parsed = 0.0
     if ($null -ne $rate_7d -and "$rate_7d" -ne "" -and [double]::TryParse("$rate_7d", [ref]$rate7Parsed)) {
         $r7 = [int][math]::Floor($rate7Parsed)
         $c7 = if ($r7 -ge 80) { $tRed } elseif ($r7 -ge 50) { $tYel } else { $tGrn }
-        $rateParts += "${c7}7d:$r7%$tRst"
+        $rateParts += "${c7}7d:$r7%$reset7$tRst"
     }
     $rateFableParsed = 0.0
     if ($null -ne $rate_fable -and "$rate_fable" -ne "" -and [double]::TryParse("$rate_fable", [ref]$rateFableParsed)) {
@@ -929,16 +991,16 @@ if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
 
     # NOTE: no update_badge segment here — OTA update notifications are a bash-only
     # feature (update.sh); the PowerShell statusline has never rendered them.
-    $parts = @($segDir, $segGit, $segAmq, $segModel, $segCtx, $segRates, $segCost, $segAlert) | Where-Object { $_ }
-    Write-Host ($parts -join " $tSep ")
+    $parts = @($segDir, $segGit, $segAmq, $segModel, $segCtx, $segRates, $duration, $segCost, $segAlert) | Where-Object { $_ }
+    Write-Host (Join-PulseRow $parts " $tSep ")
     exit 0
 }
 
 # Output format: "🧠 [████░░] 72% · 🤖 Model · 💬 Topic · 🌿 branch 📁 /path"
 $defaultRateParts = @()
 foreach ($rateSpec in @(
-    @{ Label = '5h'; Value = $rate_5h },
-    @{ Label = '7d'; Value = $rate_7d },
+    @{ Label = '5h'; Value = $rate_5h; Countdown = $reset5 },
+    @{ Label = '7d'; Value = $rate_7d; Countdown = $reset7 },
     @{ Label = 'Fable'; Value = $rate_fable }
 )) {
     $parsedRate = 0.0
@@ -946,11 +1008,18 @@ foreach ($rateSpec in @(
         [double]::TryParse("$($rateSpec.Value)", [ref]$parsedRate)) {
         $roundedRate = [int][math]::Floor($parsedRate)
         $rateColor = if ($roundedRate -ge 80) { "`e[31m" } elseif ($roundedRate -ge 50) { "`e[33m" } else { "`e[32m" }
-        $defaultRateParts += "$rateColor$($rateSpec.Label):$roundedRate%$reset"
+        $defaultRateParts += "$rateColor$($rateSpec.Label):$roundedRate%$($rateSpec.Countdown)$reset"
     }
 }
-$defaultRateSegment = if ($defaultRateParts.Count -gt 0) { "`n⚡ " + ($defaultRateParts -join ' · ') } else { '' }
-Write-Host "${color}🧠 $bar ${percent}%${reset} · 🤖 ${model_name} (${context_label})${name_segment}${pr_segment}${diff_segment} · 📁 ${cwd}${defaultRateSegment}${alert_segment}"
+$defaultRateSegment = ''
+if ($defaultRateParts.Count -gt 0) {
+    $defaultRateParts[0] = '⚡ ' + $defaultRateParts[0]
+    $defaultRateSegment = "`n" + (Join-PulseRow $defaultRateParts ' · ')
+}
+$mainRow = "${color}🧠 $bar ${percent}%${reset} · 🤖 ${model_name} (${context_label})${name_segment}${pr_segment}${diff_segment} · 📁 ${cwd}"
+if ($duration) { $mainRow += " · $duration" }
+if ($wrapAt -gt 0) { $mainRow = Join-PulseRow ($mainRow -split ' · ') ' · ' }
+Write-Host "${mainRow}${defaultRateSegment}${alert_segment}"
 
 # Always exit success — a non-zero exit makes Claude Code render an empty statusline
 exit 0
