@@ -1,4 +1,4 @@
-# claude-pulse.ps1 v3.6.0: Real-time token usage for Claude Code status line (Windows)
+﻿# claude-pulse.ps1 v3.6.0: Real-time token usage for Claude Code status line (Windows)
 # Uses billing API (transcript) for accurate FULL context usage
 # Falls back to native context_window when transcript unavailable
 # Displays current model name and AI-generated conversation names
@@ -325,7 +325,7 @@ $effort = Convert-ToPulseString (Get-NestedValue $data @('effort', 'level'))
 $cache_dir = if ($env:CLAUDE_PULSE_CACHE_DIR) {
     $env:CLAUDE_PULSE_CACHE_DIR
 } else {
-    Join-Path $HOME ".cache" "claude-pulse"
+    Join-Path (Join-Path $HOME ".cache") "claude-pulse"
 }
 
 # One-shot rate-limits diagnostic (CLAUDE_PULSE_DEBUG_RATE_LIMITS=1). Mirrors
@@ -395,7 +395,8 @@ if ($data.transcript_path -and (Test-Path $data.transcript_path)) {
     $usage = $lines | Where-Object { $_.sessionId -eq $session_id -and $_.message.usage } | Select-Object -Last 1
     if ($usage) {
         $u = $usage.message.usage
-        $input_tokens = ($u.input_tokens ?? 0) + ($u.cache_creation_input_tokens ?? 0) + ($u.cache_read_input_tokens ?? 0)
+        # Start with a numeric zero so absent token counts contribute zero on PowerShell 5.1 too.
+        $input_tokens = 0L + $u.input_tokens + $u.cache_creation_input_tokens + $u.cache_read_input_tokens
     }
 }
 
@@ -432,15 +433,16 @@ $bar_empty = $bar_width - $bar_filled
 
 $bar = "[" + ("█" * $bar_filled) + ("░" * $bar_empty) + "]"
 
+$esc = [char]27  # The `e escape requires PowerShell 6 or later.
 # Color based on usage (green=low, yellow=moderate, red=high)
 if ($percent -ge 80) {
-    $color = "`e[31m"  # Red — running high
+    $color = "${esc}[31m"  # Red — running high
 } elseif ($percent -ge 50) {
-    $color = "`e[33m"  # Yellow — moderate usage
+    $color = "${esc}[33m"  # Yellow — moderate usage
 } else {
-    $color = "`e[32m"  # Green — plenty of room
+    $color = "${esc}[32m"  # Green — plenty of room
 }
-$reset = "`e[0m"
+$reset = "${esc}[0m"
 
 # Generate a short name via AI APIs
 function Get-ConversationName {
@@ -605,13 +607,13 @@ if ($is_git_repo -and -not $env:CLAUDE_PULSE_HIDE_DIFF) {
         if ($diff_stat -match '(\d+) insertion') { $di = [int]$Matches[1] }
         if ($diff_stat -match '(\d+) deletion') { $dd = [int]$Matches[1] }
         if ($df -gt 0) {
-            $cyan = "`e[38;2;139;233;253m"
+            $cyan = "${esc}[38;2;139;233;253m"
             $fl = if ($df -eq 1) { "file" } else { "files" }
-            $plus = if ($di -gt 0) { "`e[38;2;80;250;123m+$di`e[0m" } else { "" }
-            $minus = if ($dd -gt 0) { "`e[38;2;255;85;85m-$dd`e[0m" } else { "" }
+            $plus = if ($di -gt 0) { "${esc}[38;2;80;250;123m+$di${esc}[0m" } else { "" }
+            $minus = if ($dd -gt 0) { "${esc}[38;2;255;85;85m-$dd${esc}[0m" } else { "" }
             $ch = @($plus, $minus) | Where-Object { $_ } | Join-String -Separator " "
             $ch_suffix = if ($ch) { " $ch" } else { "" }
-            $diff_segment = " · 📝 ${cyan}${df} ${fl}`e[0m${ch_suffix}"
+            $diff_segment = " · 📝 ${cyan}${df} ${fl}${esc}[0m${ch_suffix}"
         }
     }
 }
@@ -753,7 +755,7 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
             }
 
             # Build alert display
-            $red_bg = "`e[41;97m"
+            $red_bg = "${esc}[41;97m"
             if ($filtered_cities.Count -gt 0 -or $alert_cat -eq "13" -or $alert_cat -eq "14") {
                 if ($filtered_cities.Count -le 3) {
                     $city_display = $filtered_cities -join " · "
@@ -777,16 +779,16 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
     if (-not $alert_segment) {
         if ((Test-Path $pid_file) -and (Get-Content $pid_file -ErrorAction SilentlyContinue) -and
             (try { Get-Process -Id (Get-Content $pid_file) -ErrorAction Stop; $true } catch { $false })) {
-            $alert_segment = "`n`e[32m🟢 Alerts daemon ON${reset}"
+            $alert_segment = "`n${esc}[32m🟢 Alerts daemon ON${reset}"
         } else {
-            $alert_segment = "`n`e[90m🔕 Alerts daemon not running${reset}"
+            $alert_segment = "`n${esc}[90m🔕 Alerts daemon not running${reset}"
         }
     }
 }
 
 function Test-PulseTimeValue($Value) {
     # Reject strings, arrays and booleans rather than coercing them to numbers.
-    return (($Value -is [int] -or $Value -is [long] -or $Value -is [double]) -and
+    return (($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal]) -and
         $Value -ge 0 -and $Value -le 9007199254740991 -and $Value -eq [math]::Floor([double]$Value))
 }
 
@@ -807,7 +809,7 @@ function Get-PulseCountdown($Window, $Clock) {
     if ($env:CLAUDE_PULSE_HIDE_RESET -or $null -eq $Window -or $Window -is [array]) { return '' }
     $stamp = $Window.resets_at
     $used = $Window.used_percentage
-    if (-not ($used -is [int] -or $used -is [long] -or $used -is [double]) -or $used -lt 50 -or
+    if (-not ($used -is [int] -or $used -is [long] -or $used -is [double] -or $used -is [decimal]) -or $used -lt 50 -or
         -not (Test-PulseTimeValue $stamp) -or $stamp -le $Clock -or $stamp -gt 253402300799) { return '' }
     $minutes = [math]::Floor(($stamp - $Clock) / 60)
     return " ($(Format-PulseTime $minutes))"
@@ -850,8 +852,8 @@ function Join-PulseRow([string[]]$Segments, [string]$Separator) {
 # NO_COLOR honored. Mirrors the bash `taboola` branch. Opt-in via CLAUDE_PULSE_DENSITY=taboola.
 if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
     if (-not $env:NO_COLOR) {
-        $tRst = "`e[0m"; $tDim = "`e[2m"; $tRed = "`e[31m"; $tGrn = "`e[32m"
-        $tYel = "`e[33m"; $tBlu = "`e[34m"; $tMag = "`e[35m"; $tCyn = "`e[36m"
+        $tRst = "${esc}[0m"; $tDim = "${esc}[2m"; $tRed = "${esc}[31m"; $tGrn = "${esc}[32m"
+        $tYel = "${esc}[33m"; $tBlu = "${esc}[34m"; $tMag = "${esc}[35m"; $tCyn = "${esc}[36m"
     } else {
         $tRst = ""; $tDim = ""; $tRed = ""; $tGrn = ""; $tYel = ""; $tBlu = ""; $tMag = ""; $tCyn = ""
     }
@@ -1007,7 +1009,7 @@ foreach ($rateSpec in @(
     if ($null -ne $rateSpec.Value -and "$($rateSpec.Value)" -ne "" -and
         [double]::TryParse("$($rateSpec.Value)", [ref]$parsedRate)) {
         $roundedRate = [int][math]::Floor($parsedRate)
-        $rateColor = if ($roundedRate -ge 80) { "`e[31m" } elseif ($roundedRate -ge 50) { "`e[33m" } else { "`e[32m" }
+        $rateColor = if ($roundedRate -ge 80) { "${esc}[31m" } elseif ($roundedRate -ge 50) { "${esc}[33m" } else { "${esc}[32m" }
         $defaultRateParts += "$rateColor$($rateSpec.Label):$roundedRate%$($rateSpec.Countdown)$reset"
     }
 }

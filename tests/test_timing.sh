@@ -75,6 +75,8 @@ for bad in 'null' '"oops"' 'true' '{}' '[1700000010]' '-1' '1.5' '1e40'; do
     assert_not_contains "$out" '⏱' "bad duration $bad is omitted"
 done
 past='{"five_hour":{"used_percentage":82,"resets_at":1699999999},"seven_day":{"used_percentage":71,"resets_at":1700000000}}'
+milliseconds='{"five_hour":{"used_percentage":82,"resets_at":1700004800000},"seven_day":{"used_percentage":71,"resets_at":1700187200000}}'
+assert_equals "$(run_timed "$milliseconds" '{}' minimal 47)" "$(run_timed "$rates" '{}' minimal 47)" "millisecond timestamps leave percentages alone"
 assert_equals "$(run_timed "$past" '"bad"' minimal 47)" "$(run_timed "$rates" '{}' minimal 47)" "past, current and malformed cost preserve output"
 out=$(CLAUDE_PULSE_HIDE_RESET=1 run_timed "$timed" '{"total_duration_ms":840000}' regular 80 | strip_time_colors)
 assert_not_contains "$out" '% (' 'hide reset suppresses both countdowns'

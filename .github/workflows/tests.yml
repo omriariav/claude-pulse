@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     # macOS runner matches the script's real target: bash 3.2 + BSD tooling
@@ -25,3 +28,18 @@ jobs:
 
       - name: Run test suite
         run: bash tests/run_tests.sh
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the PowerShell status line
+        shell: ${{ matrix.shell }}
+        run: ./tests/test_timing.ps1
