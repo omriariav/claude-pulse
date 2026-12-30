@@ -59,15 +59,15 @@ When a rendered row is wider than the terminal, it is broken **between segments*
 - **Width source: `COLUMNS` only.** Claude Code exports the terminal width as `COLUMNS` for each status line run and documents the usable width as **`COLUMNS - 4`** (`wrap_width`). `tput cols` is *not* trusted for wrapping: the script has no terminal, so it answers the terminfo default (80). With `COLUMNS` unset or not a positive integer (`0`, `abc`, older Claude Code) nothing is wrapped. `CLAUDE_PULSE_WRAP=off` disables it.
 - **Byte-identical when not wrapping.** The density `case` lives in `_render_statusline`. With `wrap_width == 0` it is called directly, exactly as before. Otherwise its output is captured (one subshell) and each row goes through `_wrap_row`; a row that fits is returned unchanged.
 - **`_wrap_row row sep max`** splits a row at the density's separator exactly as printed (minimal `" ${SEP} "`, regular two spaces, heavy `" · "`, taboola the dim `│`, or plain `" │ "` under `NO_COLOR`) and greedily repacks the segments; the separator at a break is dropped. A separator **inside an open colour span** is not a break point (`_sgr_closed`: the text so far has no SGR code, or its last one is a reset), which is what keeps an alert banner (`MISSILES · city · city`, heavy's own separator inside a red background) whole. A single segment wider than the terminal is left for Claude Code to cut.
-- **`_vis_width`** measures display columns without a subprocess: strips SGR codes, then counts under a temporary `LC_ALL=C` so the result is locale-independent — every byte that is not a UTF-8 continuation byte is one column, each 4-byte character (most emoji) one more, plus the two BMP emoji printed here that have no variation selector (`⚡`, `✅`). Emoji with VS16 (`✈️ ⚠️ ☢️`) come out as two because the selector counts as one. CJK text (3-byte, double width) is under-counted; such a row can still be cut by Claude Code, as before.
+- **`_vis_width`** measures display columns without a subprocess: strips SGR codes, then counts under a temporary `LC_ALL=C` so the result is locale-independent — every byte that is not a UTF-8 continuation byte is one column, each 4-byte character (most emoji) one more, plus the BMP icons `⚡`, `✅` and `⏱`. Emoji with VS16 (`✈️ ⚠️ ☢️`) come out as two because the selector counts as one. CJK text (3-byte, double width) is under-counted; such a row can still be cut by Claude Code, as before.
 - Alignment padding in regular/heavy (`%2d`, `%4s`) is designed for the two-row form and is kept as-is on wrapped rows.
-- Bash only (not in `claude-pulse.ps1`).
+- PowerShell uses `Join-PulseRow` when a timer is visible. It keeps the original layout for payloads without timers.
 
 Key alignment rules:
 - **Regular** line 2: `%2d` for 5h/7d/Fable
 - **Heavy** line 2: `%2d` for 5h, `%3d` for 7d/Fable, `%4s` for cost
 
-Env vars: `CLAUDE_PULSE_DENSITY` (minimal/regular/heavy/taboola), `CLAUDE_PULSE_HIDE_COST` (set to hide `💰` in heavy/taboola mode — recommended for Max/Pro users), `CLAUDE_PULSE_HIDE_DIFF` (set to hide `📝` git diff stats), `CLAUDE_PULSE_HIDE_SPEND` (set to hide the `day ~$X` spend segment), `CLAUDE_PULSE_SPEND_FILE` (spend cache path override), `CLAUDE_PULSE_WRAP` (`off` disables responsive wrapping), `CLAUDE_PULSE_DEBUG_RATE_LIMITS=1` (one-shot privacy-safe dump of received rate-limit key names — see the Statusline JSON schema section)
+Env vars: `CLAUDE_PULSE_DENSITY` (minimal/regular/heavy/taboola), `CLAUDE_PULSE_HIDE_RESET` (hide both rate countdowns), `CLAUDE_PULSE_HIDE_DURATION` (hide elapsed session time), `CLAUDE_PULSE_HIDE_COST` (set to hide `💰` in heavy/taboola mode — recommended for Max/Pro users), `CLAUDE_PULSE_HIDE_DIFF` (set to hide `📝` git diff stats), `CLAUDE_PULSE_HIDE_SPEND` (set to hide the `day ~$X` spend segment), `CLAUDE_PULSE_SPEND_FILE` (spend cache path override), `CLAUDE_PULSE_WRAP` (`off` disables responsive wrapping), `CLAUDE_PULSE_DEBUG_RATE_LIMITS=1` (one-shot privacy-safe dump of received rate-limit key names — see the Statusline JSON schema section)
 
 ### Daily spend segment (`day ~$X`)
 
@@ -179,11 +179,13 @@ Claude Code provides these fields to the statusline command via stdin:
 
 ```
 session_id, transcript_path, cwd, model.id, model.display_name,
-workspace, version, cost, context_window (total_input_tokens,
+workspace, version, cost (total_cost_usd, total_duration_ms), context_window (total_input_tokens,
 total_output_tokens, context_window_size, used_percentage,
 remaining_percentage), rate_limits (five_hour/seven_day .used_percentage/.resets_at — nothing else as of 2.1.207 and 2.1.215),
 effort.level, thinking.enabled
 ```
+
+The [Claude Code status line schema](https://code.claude.com/docs/en/statusline) gives `resets_at` in Unix seconds. At 50% or more, keep a future reset inside its own percentage segment. `cost.total_duration_ms` counts running time across resumes, excluding time while stopped. The existing input filter reads the clock once with `now` and formats each timer independently. Use whole minutes below an hour, hours and minutes below a day, then days and hours. Hide zero remainders. Use `<1m` for less than one minute. No timer reads a transcript. The PowerShell renderer applies the same timer rules in taboola and the shared default layout, omitting the stopwatch for minimal and taboola.
 
 **Not available**: conversation name — still not exposed by Claude Code in the statusline JSON (native `session_name` from `/rename` is, however). Effort/thinking level became available after 2.1.114.
 

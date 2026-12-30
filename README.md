@@ -60,6 +60,14 @@ Color changes based on usage:
 
 The minimal/regular/heavy tiers auto-detect from terminal width. Override with `CLAUDE_PULSE_DENSITY=minimal|regular|heavy`, or opt into the `taboola` single-line mode (never auto-selected).
 
+### Reset countdowns and session time
+
+At 50% usage or higher, each limit shows the time left until its next reset, for example `5h:82% (1h20m)` or `7d:71% (2d4h)`. A missing, invalid or past reset time leaves the percentage alone. The countdown stays with its percentage when the line wraps.
+
+Session time appears as `⏱ 14m` or `⏱ 1h23m`, with just the time in minimal and taboola. When you resume a session, Claude Code adds the new running time to the previous total. Time between runs is excluded. If Claude Code omits the duration, the segment disappears.
+
+Both timers show `<1m` under a minute and switch to days and hours at 24 hours. They use the [Claude Code status line fields](https://code.claude.com/docs/en/statusline) `rate_limits.five_hour.resets_at` and `rate_limits.seven_day.resets_at` (Unix seconds) and `cost.total_duration_ms` (milliseconds).
+
 ## Installation
 
 ### macOS / Linux
@@ -247,6 +255,8 @@ Supports English city names, Hebrew names, zone-specific names (e.g., `Tel Aviv 
 |----------|--------|-------------|
 | `CLAUDE_PULSE_DENSITY` | `minimal` / `regular` / `heavy` / `taboola` | Override auto-detected density tier (`taboola` = opt-in slick single line); all tiers show Fable quota usage when Claude Code provides it |
 | `CLAUDE_PULSE_HIDE_COST` | `1` | Hide session cost (💰) in heavy/taboola mode — recommended for Max/Pro |
+| `CLAUDE_PULSE_HIDE_RESET` | `1` | Hide the 5h and 7d reset countdowns while keeping the percentages |
+| `CLAUDE_PULSE_HIDE_DURATION` | `1` | Hide elapsed session time |
 | `CLAUDE_PULSE_HIDE_SPEND` | `1` | Hide the `day ~$X` segment (today's estimated AI spend, read from `~/.cache/spend-today/today.json`; shown only when the file's `day` is today in the timezone its `tz` field names and the file is at most 15 minutes old, and hidden while a Red Alert banner is showing; `CLAUDE_PULSE_SPEND_FILE` overrides the path) |
 | `CLAUDE_PULSE_WRAP` | `off` | Turn off responsive wrapping. By default, when Claude Code passes the terminal width (`COLUMNS`), a row that does not fit is broken between segments onto extra rows instead of being cut off with `…` |
 | `NO_COLOR` | (any) | Strip all ANSI color in `taboola` mode |

@@ -23,7 +23,7 @@ C_YELLOW_BG=$'\033[43;30m'
 SEP="${C_DIM}│${C_RESET}"
 
 # Extract values from JSON (single jq call, Unit Separator delimiter)
-IFS=$'\x1f' read -r cwd transcript_path session_id model_id rate_5h rate_7d rate_fable session_name cost_usd used_pct display_name effort < <(
+IFS=$'\x1f' read -r cwd transcript_path session_id model_id rate_5h rate_7d rate_fable session_name cost_usd used_pct display_name effort reset_5h reset_7d duration < <(
     echo "$input" | jq -j '
     # Fable weekly quota — NOT emitted by Claude Code as of 2.1.207 (its payload
     # builder copies only five_hour/seven_day; /usage gets Fable elsewhere).
@@ -56,6 +56,24 @@ IFS=$'\x1f' read -r cwd transcript_path session_id model_id rate_5h rate_7d rate
     # every access so a malformed payload degrades to empty fields, not a
     # blank statusline.
     def rl: .rate_limits // {} | if type == "object" then . else {} end;
+    # Format whole minutes here so neither raw timestamps nor duration values
+    # enter shell arithmetic. Zero means less than a minute.
+    def compact_time:
+        def tail($n; $unit): if $n == 0 then "" else "\($n)\($unit)" end;
+        if . < 1 then "<1m"
+        elif . < 60 then "\(.)m"
+        elif . < 1440 then "\(. / 60 | floor)h" + tail(. % 60; "m")
+        else "\(. / 1440 | floor)d" + tail((. / 60 | floor) % 24; "h") end;
+    # Require whole units. Bound epoch seconds at year 9999 (reject
+    # millisecond timestamps) and milliseconds at the largest safe integer.
+    def whole: type == "number" and . >= 0 and . == floor;
+    def countdown($clock):
+        try (if (.used_percentage | type) == "number" and .used_percentage >= 50
+                and (.resets_at | whole) and .resets_at > $clock
+                and .resets_at <= 253402300799 then
+            " (\((.resets_at - $clock) / 60 | floor | compact_time))"
+        else "" end) catch "";
+    (now | floor) as $clock |
     [
         .cwd // "",
         .transcript_path // "",
@@ -65,12 +83,19 @@ IFS=$'\x1f' read -r cwd transcript_path session_id model_id rate_5h rate_7d rate
         ((rl | try (.seven_day.used_percentage) catch null) // "" | tostring),
         ((rl | try fable_rate catch null) // "" | tostring),
         .session_name // "",
-        (.cost.total_cost_usd // "" | tostring),
+        ((try .cost.total_cost_usd catch null) // "" | tostring),
         (.context_window.used_percentage // "" | tostring),
         .model.display_name // "",
-        (.effort.level // "")
+        (.effort.level // ""),
+        (rl | .five_hour | countdown($clock)),
+        (rl | .seven_day | countdown($clock)),
+        (try (.cost.total_duration_ms |
+            if whole and . <= 9007199254740991 then . / 60000 | floor | compact_time
+            else "" end) catch "")
     ] | join("\u001f")' 2>/dev/null
 )
+if [[ -n "$CLAUDE_PULSE_HIDE_RESET" ]]; then reset_5h=""; reset_7d=""; fi
+if [[ -n "$CLAUDE_PULSE_HIDE_DURATION" ]]; then duration=""; fi
 
 # Cache directory (conversation names, PR status, tab title, update badges,
 # diagnostics). CLAUDE_PULSE_CACHE_DIR overrides for isolated testing, like
@@ -1174,7 +1199,9 @@ _vis_width() {
     LC_ALL=C
     t=${s//[$_VW_80-$_VW_BF]/}; _vw=${#t}                        # characters: every byte that is not a UTF-8 continuation byte
     t=${s//[^$_VW_F0-$_VW_F4]/}; _vw=$(( _vw + ${#t} ))          # one more column for each 4-byte character
-    t=${s//⚡/}; t=${t//✅/}; _vw=$(( _vw + (${#s} - ${#t}) / 3 ))
+    t=${s//⚡/}; t=${t//✅/}
+    if [[ -n "$duration" ]]; then t=${t//⏱/}; fi
+    _vw=$(( _vw + (${#s} - ${#t}) / 3 ))
     if [[ "$old" == "__unset__" ]]; then unset LC_ALL; else LC_ALL="$old"; fi
 }
 
@@ -1226,18 +1253,21 @@ case "$density" in
         else
             printf " ${SEP} ${short_cwd}${diff_segment}"
         fi
+        if [[ -n "$duration" ]]; then printf " ${SEP} %s" "$duration"; fi
         if [[ -n "$rate_5h" || -n "$rate_7d" || -n "$rate_fable" ]]; then
             printf " ${SEP} ⚡"
             _rate_sep=""
             if [[ -n "$rate_5h" ]]; then
-                printf "${rate_5h_color}5h:%2d%%${reset}" "$rate_5h_int"
+                printf "${rate_5h_color}5h:%2d%%%s${reset}" "$rate_5h_int" "$reset_5h"
                 _rate_sep=" "
             fi
             if [[ -n "$rate_7d" ]]; then
-                printf "%s${rate_7d_color}7d:%2d%%${reset}" "$_rate_sep" "$rate_7d_int"
+                printf "%s${rate_7d_color}7d:%2d%%%s${reset}" "$_rate_sep" "$rate_7d_int" "$reset_7d"
                 _rate_sep=" "
             fi
             if [[ -n "$rate_fable" ]]; then
+                # Leave a break point before Fable when both windows grow.
+                if [[ -n "$reset_5h" && -n "$reset_7d" ]]; then _rate_sep=" ${SEP} "; fi
                 printf "%s${rate_fable_color}Fable:%2d%%${reset}" "$_rate_sep" "$rate_fable_int"
             fi
         fi
@@ -1251,16 +1281,17 @@ case "$density" in
     regular)
         # Line 1: emoji-separated segments (double-space between)
         printf "${color}🧠 ${bar} ${percent}%%${reset}  🤖 ${model_name} (${context_label})${name_segment}${pr_segment}${diff_segment}  📁 ${short_cwd}"
+        if [[ -n "$duration" ]]; then printf '  ⏱ %s' "$duration"; fi
         # Line 2: rates + alerts (only shown when data exists)
         if [[ -n "$rate_5h" || -n "$rate_7d" || -n "$rate_fable" ]]; then
             printf "\n⚡ "
             _rate_sep=""
             if [[ -n "$rate_5h" ]]; then
-                printf "${rate_5h_color}5h:%2d%%${reset}" "$rate_5h_int"
+                printf "${rate_5h_color}5h:%2d%%%s${reset}" "$rate_5h_int" "$reset_5h"
                 _rate_sep="  "
             fi
             if [[ -n "$rate_7d" ]]; then
-                printf "%s${rate_7d_color}7d:%2d%%${reset}" "$_rate_sep" "$rate_7d_int"
+                printf "%s${rate_7d_color}7d:%2d%%%s${reset}" "$_rate_sep" "$rate_7d_int" "$reset_7d"
                 _rate_sep="  "
             fi
             if [[ -n "$rate_fable" ]]; then
@@ -1282,16 +1313,17 @@ case "$density" in
         # Line 1 & 2: · dot separators
         # Line 1: (%2d pads percent so · before 🤖 stacks with · before 🟢)
         printf "${color}🧠 ${bar} %2d%%${reset} · 🤖 ${model_name} (${context_label})${name_segment}${pr_segment}${diff_segment} · 📁 ${short_cwd}" "$percent"
+        if [[ -n "$duration" ]]; then printf ' · ⏱ %s' "$duration"; fi
         # Line 2: rates + cost + alerts
         if [[ -n "$rate_5h" || -n "$rate_7d" || -n "$rate_fable" ]]; then
             printf "\n⚡ "
             _rate_sep=""
             if [[ -n "$rate_5h" ]]; then
-                printf "${rate_5h_color}5h:%2d%%${reset}" "$rate_5h_int"
+                printf "${rate_5h_color}5h:%2d%%%s${reset}" "$rate_5h_int" "$reset_5h"
                 _rate_sep=" · "
             fi
             if [[ -n "$rate_7d" ]]; then
-                printf "%s${rate_7d_color}7d:%3d%%${reset}" "$_rate_sep" "$rate_7d_int"
+                printf "%s${rate_7d_color}7d:%3d%%%s${reset}" "$_rate_sep" "$rate_7d_int" "$reset_7d"
                 _rate_sep=" · "
             fi
             if [[ -n "$rate_fable" ]]; then
@@ -1415,17 +1447,18 @@ case "$density" in
             if   (( rate_5h_int >= 80 )); then _tb_5c="$T_RED"
             elif (( rate_5h_int >= 50 )); then _tb_5c="$T_YEL"
             else                               _tb_5c="$T_GRN"; fi
-            _tb_rates="${_tb_5c}5h:${rate_5h_int}%${T_RST}"
+            _tb_rates="${_tb_5c}5h:${rate_5h_int}%${reset_5h}${T_RST}"
             _tb_rate_sep=" "
         fi
         if [[ -n "$rate_7d" ]]; then
             if   (( rate_7d_int >= 80 )); then _tb_7c="$T_RED"
             elif (( rate_7d_int >= 50 )); then _tb_7c="$T_YEL"
             else                               _tb_7c="$T_GRN"; fi
-            _tb_rates="${_tb_rates}${_tb_rate_sep}${_tb_7c}7d:${rate_7d_int}%${T_RST}"
+            _tb_rates="${_tb_rates}${_tb_rate_sep}${_tb_7c}7d:${rate_7d_int}%${reset_7d}${T_RST}"
             _tb_rate_sep=" "
         fi
         if [[ -n "$rate_fable" ]]; then
+            if [[ -n "$reset_5h" && -n "$reset_7d" ]]; then _tb_rate_sep=" ${T_SEP} "; fi
             if   (( rate_fable_int >= 80 )); then _tb_fc="$T_RED"
             elif (( rate_fable_int >= 50 )); then _tb_fc="$T_YEL"
             else                                   _tb_fc="$T_GRN"; fi
@@ -1459,7 +1492,7 @@ case "$density" in
 
         # Join non-empty segments with " │ "
         _tb_out=""
-        for _tb_seg in "$_tb_dir" "$_tb_git" "$_tb_amq" "$_tb_model" "$_tb_ctx" "$_tb_rates" "$_tb_cost" "$_tb_spend" "$_tb_alert" "$update_badge"; do
+        for _tb_seg in "$_tb_dir" "$_tb_git" "$_tb_amq" "$_tb_model" "$_tb_ctx" "$_tb_rates" "$duration" "$_tb_cost" "$_tb_spend" "$_tb_alert" "$update_badge"; do
             [[ -z "$_tb_seg" ]] && continue
             [[ -n "$_tb_out" ]] && _tb_out="${_tb_out} ${T_SEP} "
             _tb_out="${_tb_out}${_tb_seg}"

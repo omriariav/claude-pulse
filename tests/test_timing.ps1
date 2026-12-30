@@ -1,0 +1,98 @@
+# Test the checked-out script in a child of the same PowerShell edition.
+$ErrorActionPreference = 'Stop'
+$root = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+$scriptPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'claude-pulse.ps1'
+$engine = (Get-Process -Id $PID).Path
+$watch = [char]0x23F1
+
+function Test-StatusLine {
+    param($Density, $Fields, [string[]]$Want, [string[]]$Absent, $Hide = '', $Width = 120)
+    $payload = @{
+        cwd = 'fixture'
+        model = @{ id = 'claude-opus-4-8' }
+        context_window = @{ total_input_tokens = 56000; total_output_tokens = 0; context_window_size = 200000 }
+        rate_limits = @{ five_hour = @{ used_percentage = 82.5 }; seven_day = @{ used_percentage = 50 } }
+        cost = @{}
+    }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    switch ($Fields) {
+        'bad' {
+            $payload.rate_limits.five_hour.resets_at = 'bad'
+            $payload.rate_limits.seven_day.resets_at = $now - 1
+            $payload.cost.total_duration_ms = @(60000)
+        }
+        'threshold' { $payload.rate_limits.five_hour.used_percentage = 49 }
+    }
+    if ($Fields -in @('both', 'threshold', 'reset')) {
+        # Aim inside the displayed minute/hour so process startup cannot move the boundary.
+        $payload.rate_limits.five_hour.resets_at = $now + 4830
+        $payload.rate_limits.seven_day.resets_at = $now + 188000
+    }
+    if ($Fields -in @('both', 'duration')) { $payload.cost.total_duration_ms = 4980000 }
+
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $engine
+    $info.Arguments = '-NoProfile -NonInteractive -Command "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); & $env:PULSE_TEST_SCRIPT; exit $LASTEXITCODE"'
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = $root
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $envs = $info.EnvironmentVariables
+    $envs['PULSE_TEST_SCRIPT'] = $scriptPath
+    $envs['HOME'] = $root
+    $envs['USERPROFILE'] = $root
+    $envs['CLAUDE_PULSE_CACHE_DIR'] = Join-Path $root 'cache'
+    $envs['CLAUDE_PULSE_DENSITY'] = $Density
+    $envs['COLUMNS'] = "$Width"
+    foreach ($key in 'RED_ALERT_CITIES','RED_ALERT_MODE','CLAUDE_PULSE_WRAP','CLAUDE_PULSE_HIDE_RESET',
+        'CLAUDE_PULSE_HIDE_DURATION','CLAUDE_PULSE_DEBUG_RATE_LIMITS','CLAUDE_PULSE_DEBUG_RATE_LIMITS_FILE') {
+        $envs.Remove($key)
+    }
+    if ($Hide) { $envs["CLAUDE_PULSE_HIDE_$Hide"] = '1' }
+
+    $proc = [Diagnostics.Process]::Start($info)
+    try {
+        $stderr = $proc.StandardError.ReadToEndAsync()
+        $proc.StandardInput.WriteLine(($payload | ConvertTo-Json -Depth 5 -Compress))
+        $proc.StandardInput.Close()
+        $text = $proc.StandardOutput.ReadToEnd().TrimEnd() -replace '\x1b\[[0-9;]*m', ''
+        $proc.WaitForExit()
+        $case = "$Density $Fields $Hide $Width"
+        if ($proc.ExitCode -ne 0 -or $stderr.Result) { throw "$case exit $($proc.ExitCode) $($stderr.Result)" }
+        foreach ($part in $Want) { if (-not $text.Contains($part)) { throw "$case missing $part in $text" } }
+        foreach ($part in $Absent) { if ($text.Contains($part)) { throw "$case unexpected $part in $text" } }
+        if ($Width -eq 47) {
+            if ($text -notmatch "\n") { throw "$case did not wrap" }
+            foreach ($line in ($text -split '\r?\n')) {
+                if ($line.Length -gt 43) { throw "$case too wide $line" }
+            }
+        }
+        Write-Host "PASS $case"
+    } finally { $proc.Dispose() }
+}
+
+try {
+    [void][IO.Directory]::CreateDirectory((Join-Path $root 'fixture'))
+    $five = '5h:82% (1h20m)'
+    $seven = '7d:50% (2d4h)'
+    foreach ($density in 'minimal','regular','heavy','taboola') {
+        $compact = $density -in @('minimal','taboola')
+        $time = if ($compact) { '1h23m' } else { "$watch 1h23m" }
+        $absent = @()
+        if ($compact) { $absent += "$watch" }
+        Test-StatusLine $density both @($five, $seven, $time) $absent
+    }
+    Test-StatusLine taboola both @($five, $seven, '1h23m') @() -Width 47
+    Test-StatusLine taboola threshold @('5h:49%', $seven) @('5h:49% (')
+    foreach ($fields in 'missing','bad') {
+        Test-StatusLine regular $fields @('5h:82%', '7d:50%', 'Opus 4.8') @('% (', "$watch")
+    }
+    Test-StatusLine heavy duration @("$watch 1h23m", '5h:82%') @('% (')
+    Test-StatusLine heavy reset @($five, $seven) @("$watch")
+    Test-StatusLine regular both @("$watch 1h23m", '7d:50%') @('% (') -Hide RESET
+    Test-StatusLine regular both @($five, $seven) @("$watch", '1h23m') -Hide DURATION
+} finally {
+    Remove-Item -LiteralPath $root -Recurse -Force
+}

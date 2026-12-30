@@ -1,4 +1,4 @@
-# claude-pulse.ps1 v3.6.0: Real-time token usage for Claude Code status line (Windows)
+﻿# claude-pulse.ps1 v3.6.0: Real-time token usage for Claude Code status line (Windows)
 # Uses billing API (transcript) for accurate FULL context usage
 # Falls back to native context_window when transcript unavailable
 # Displays current model name and AI-generated conversation names
@@ -325,7 +325,7 @@ $effort = Convert-ToPulseString (Get-NestedValue $data @('effort', 'level'))
 $cache_dir = if ($env:CLAUDE_PULSE_CACHE_DIR) {
     $env:CLAUDE_PULSE_CACHE_DIR
 } else {
-    Join-Path $HOME ".cache" "claude-pulse"
+    Join-Path (Join-Path $HOME ".cache") "claude-pulse"
 }
 
 # One-shot rate-limits diagnostic (CLAUDE_PULSE_DEBUG_RATE_LIMITS=1). Mirrors
@@ -395,7 +395,8 @@ if ($data.transcript_path -and (Test-Path $data.transcript_path)) {
     $usage = $lines | Where-Object { $_.sessionId -eq $session_id -and $_.message.usage } | Select-Object -Last 1
     if ($usage) {
         $u = $usage.message.usage
-        $input_tokens = ($u.input_tokens ?? 0) + ($u.cache_creation_input_tokens ?? 0) + ($u.cache_read_input_tokens ?? 0)
+        # Start with a numeric zero so absent token counts contribute zero on PowerShell 5.1 too.
+        $input_tokens = 0L + $u.input_tokens + $u.cache_creation_input_tokens + $u.cache_read_input_tokens
     }
 }
 
@@ -432,15 +433,16 @@ $bar_empty = $bar_width - $bar_filled
 
 $bar = "[" + ("█" * $bar_filled) + ("░" * $bar_empty) + "]"
 
+$esc = [char]27  # The `e escape requires PowerShell 6 or later.
 # Color based on usage (green=low, yellow=moderate, red=high)
 if ($percent -ge 80) {
-    $color = "`e[31m"  # Red — running high
+    $color = "${esc}[31m"  # Red — running high
 } elseif ($percent -ge 50) {
-    $color = "`e[33m"  # Yellow — moderate usage
+    $color = "${esc}[33m"  # Yellow — moderate usage
 } else {
-    $color = "`e[32m"  # Green — plenty of room
+    $color = "${esc}[32m"  # Green — plenty of room
 }
-$reset = "`e[0m"
+$reset = "${esc}[0m"
 
 # Generate a short name via AI APIs
 function Get-ConversationName {
@@ -605,13 +607,13 @@ if ($is_git_repo -and -not $env:CLAUDE_PULSE_HIDE_DIFF) {
         if ($diff_stat -match '(\d+) insertion') { $di = [int]$Matches[1] }
         if ($diff_stat -match '(\d+) deletion') { $dd = [int]$Matches[1] }
         if ($df -gt 0) {
-            $cyan = "`e[38;2;139;233;253m"
+            $cyan = "${esc}[38;2;139;233;253m"
             $fl = if ($df -eq 1) { "file" } else { "files" }
-            $plus = if ($di -gt 0) { "`e[38;2;80;250;123m+$di`e[0m" } else { "" }
-            $minus = if ($dd -gt 0) { "`e[38;2;255;85;85m-$dd`e[0m" } else { "" }
+            $plus = if ($di -gt 0) { "${esc}[38;2;80;250;123m+$di${esc}[0m" } else { "" }
+            $minus = if ($dd -gt 0) { "${esc}[38;2;255;85;85m-$dd${esc}[0m" } else { "" }
             $ch = @($plus, $minus) | Where-Object { $_ } | Join-String -Separator " "
             $ch_suffix = if ($ch) { " $ch" } else { "" }
-            $diff_segment = " · 📝 ${cyan}${df} ${fl}`e[0m${ch_suffix}"
+            $diff_segment = " · 📝 ${cyan}${df} ${fl}${esc}[0m${ch_suffix}"
         }
     }
 }
@@ -753,7 +755,7 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
             }
 
             # Build alert display
-            $red_bg = "`e[41;97m"
+            $red_bg = "${esc}[41;97m"
             if ($filtered_cities.Count -gt 0 -or $alert_cat -eq "13" -or $alert_cat -eq "14") {
                 if ($filtered_cities.Count -le 3) {
                     $city_display = $filtered_cities -join " · "
@@ -777,19 +779,81 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
     if (-not $alert_segment) {
         if ((Test-Path $pid_file) -and (Get-Content $pid_file -ErrorAction SilentlyContinue) -and
             (try { Get-Process -Id (Get-Content $pid_file) -ErrorAction Stop; $true } catch { $false })) {
-            $alert_segment = "`n`e[32m🟢 Alerts daemon ON${reset}"
+            $alert_segment = "`n${esc}[32m🟢 Alerts daemon ON${reset}"
         } else {
-            $alert_segment = "`n`e[90m🔕 Alerts daemon not running${reset}"
+            $alert_segment = "`n${esc}[90m🔕 Alerts daemon not running${reset}"
         }
     }
+}
+
+function Test-PulseTimeValue($Value) {
+    # Reject strings, arrays and booleans rather than coercing them to numbers.
+    return (($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal]) -and
+        $Value -ge 0 -and $Value -le 9007199254740991 -and $Value -eq [math]::Floor([double]$Value))
+}
+
+function Format-PulseTime([long]$Minutes) {
+    if ($Minutes -lt 1) { return '<1m' }
+    if ($Minutes -lt 60) { return "${Minutes}m" }
+    $hours = [math]::Floor($Minutes / 60)
+    if ($hours -lt 24) {
+        if ($Minutes % 60 -eq 0) { return "${hours}h" }
+        return "${hours}h$($Minutes % 60)m"
+    }
+    $days = [math]::Floor($hours / 24)
+    if ($hours % 24 -eq 0) { return "${days}d" }
+    return "${days}d$($hours % 24)h"
+}
+
+function Get-PulseCountdown($Window, $Clock) {
+    if ($env:CLAUDE_PULSE_HIDE_RESET -or $null -eq $Window -or $Window -is [array]) { return '' }
+    $stamp = $Window.resets_at
+    $used = $Window.used_percentage
+    if (-not ($used -is [int] -or $used -is [long] -or $used -is [double] -or $used -is [decimal]) -or $used -lt 50 -or
+        -not (Test-PulseTimeValue $stamp) -or $stamp -le $Clock -or $stamp -gt 253402300799) { return '' }
+    $minutes = [math]::Floor(($stamp - $Clock) / 60)
+    return " ($(Format-PulseTime $minutes))"
+}
+
+$pulseClock = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$reset5 = Get-PulseCountdown $data.rate_limits.five_hour $pulseClock
+$reset7 = Get-PulseCountdown $data.rate_limits.seven_day $pulseClock
+$duration = ''
+if (-not $env:CLAUDE_PULSE_HIDE_DURATION -and $data.cost -isnot [array] -and
+    (Test-PulseTimeValue $data.cost.total_duration_ms)) {
+    $duration = Format-PulseTime ([math]::Floor($data.cost.total_duration_ms / 60000))
+    if ($env:CLAUDE_PULSE_DENSITY -notin @('minimal', 'taboola')) { $duration = "⏱ $duration" }
+}
+
+# Keep the legacy layout when no timer is visible. Wrap only at segment
+# boundaries so the space before a countdown never becomes a line break.
+$wrapAt = 0
+if (($reset5 -or $reset7 -or $duration) -and $env:CLAUDE_PULSE_WRAP -ne 'off' -and
+    $env:COLUMNS -match '^[0-9]+$' -and [int]::TryParse($env:COLUMNS, [ref]$wrapAt)) {
+    $wrapAt -= 4
+}
+function Join-PulseRow([string[]]$Segments, [string]$Separator) {
+    if ($wrapAt -le 0) { return ($Segments -join $Separator) }
+    $row = ''
+    $result = ''
+    foreach ($part in $Segments) {
+        $candidate = if ($row) { $row + $Separator + $part } else { $part }
+        # UTF-16 counts most emoji twice. Allow an extra column for BMP icons.
+        $plain = $candidate -replace '\x1b\[[0-9;]*m', '' -replace '[⚡✅⏱]', 'xx'
+        if ($row -and $plain.Length -gt $wrapAt) {
+            $result += "$row`n"
+            $row = $part
+        } else { $row = $candidate }
+    }
+    return $result + $row
 }
 
 # Taboola density — single line, reference's 16-color ANSI palette (theme-adaptive),
 # NO_COLOR honored. Mirrors the bash `taboola` branch. Opt-in via CLAUDE_PULSE_DENSITY=taboola.
 if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
     if (-not $env:NO_COLOR) {
-        $tRst = "`e[0m"; $tDim = "`e[2m"; $tRed = "`e[31m"; $tGrn = "`e[32m"
-        $tYel = "`e[33m"; $tBlu = "`e[34m"; $tMag = "`e[35m"; $tCyn = "`e[36m"
+        $tRst = "${esc}[0m"; $tDim = "${esc}[2m"; $tRed = "${esc}[31m"; $tGrn = "${esc}[32m"
+        $tYel = "${esc}[33m"; $tBlu = "${esc}[34m"; $tMag = "${esc}[35m"; $tCyn = "${esc}[36m"
     } else {
         $tRst = ""; $tDim = ""; $tRed = ""; $tGrn = ""; $tYel = ""; $tBlu = ""; $tMag = ""; $tCyn = ""
     }
@@ -891,13 +955,13 @@ if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
     if ($null -ne $rate_5h -and "$rate_5h" -ne "" -and [double]::TryParse("$rate_5h", [ref]$rate5Parsed)) {
         $r5 = [int][math]::Floor($rate5Parsed)
         $c5 = if ($r5 -ge 80) { $tRed } elseif ($r5 -ge 50) { $tYel } else { $tGrn }
-        $rateParts += "${c5}5h:$r5%$tRst"
+        $rateParts += "${c5}5h:$r5%$reset5$tRst"
     }
     $rate7Parsed = 0.0
     if ($null -ne $rate_7d -and "$rate_7d" -ne "" -and [double]::TryParse("$rate_7d", [ref]$rate7Parsed)) {
         $r7 = [int][math]::Floor($rate7Parsed)
         $c7 = if ($r7 -ge 80) { $tRed } elseif ($r7 -ge 50) { $tYel } else { $tGrn }
-        $rateParts += "${c7}7d:$r7%$tRst"
+        $rateParts += "${c7}7d:$r7%$reset7$tRst"
     }
     $rateFableParsed = 0.0
     if ($null -ne $rate_fable -and "$rate_fable" -ne "" -and [double]::TryParse("$rate_fable", [ref]$rateFableParsed)) {
@@ -929,28 +993,35 @@ if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
 
     # NOTE: no update_badge segment here — OTA update notifications are a bash-only
     # feature (update.sh); the PowerShell statusline has never rendered them.
-    $parts = @($segDir, $segGit, $segAmq, $segModel, $segCtx, $segRates, $segCost, $segAlert) | Where-Object { $_ }
-    Write-Host ($parts -join " $tSep ")
+    $parts = @($segDir, $segGit, $segAmq, $segModel, $segCtx, $segRates, $duration, $segCost, $segAlert) | Where-Object { $_ }
+    Write-Host (Join-PulseRow $parts " $tSep ")
     exit 0
 }
 
 # Output format: "🧠 [████░░] 72% · 🤖 Model · 💬 Topic · 🌿 branch 📁 /path"
 $defaultRateParts = @()
 foreach ($rateSpec in @(
-    @{ Label = '5h'; Value = $rate_5h },
-    @{ Label = '7d'; Value = $rate_7d },
+    @{ Label = '5h'; Value = $rate_5h; Countdown = $reset5 },
+    @{ Label = '7d'; Value = $rate_7d; Countdown = $reset7 },
     @{ Label = 'Fable'; Value = $rate_fable }
 )) {
     $parsedRate = 0.0
     if ($null -ne $rateSpec.Value -and "$($rateSpec.Value)" -ne "" -and
         [double]::TryParse("$($rateSpec.Value)", [ref]$parsedRate)) {
         $roundedRate = [int][math]::Floor($parsedRate)
-        $rateColor = if ($roundedRate -ge 80) { "`e[31m" } elseif ($roundedRate -ge 50) { "`e[33m" } else { "`e[32m" }
-        $defaultRateParts += "$rateColor$($rateSpec.Label):$roundedRate%$reset"
+        $rateColor = if ($roundedRate -ge 80) { "${esc}[31m" } elseif ($roundedRate -ge 50) { "${esc}[33m" } else { "${esc}[32m" }
+        $defaultRateParts += "$rateColor$($rateSpec.Label):$roundedRate%$($rateSpec.Countdown)$reset"
     }
 }
-$defaultRateSegment = if ($defaultRateParts.Count -gt 0) { "`n⚡ " + ($defaultRateParts -join ' · ') } else { '' }
-Write-Host "${color}🧠 $bar ${percent}%${reset} · 🤖 ${model_name} (${context_label})${name_segment}${pr_segment}${diff_segment} · 📁 ${cwd}${defaultRateSegment}${alert_segment}"
+$defaultRateSegment = ''
+if ($defaultRateParts.Count -gt 0) {
+    $defaultRateParts[0] = '⚡ ' + $defaultRateParts[0]
+    $defaultRateSegment = "`n" + (Join-PulseRow $defaultRateParts ' · ')
+}
+$mainRow = "${color}🧠 $bar ${percent}%${reset} · 🤖 ${model_name} (${context_label})${name_segment}${pr_segment}${diff_segment} · 📁 ${cwd}"
+if ($duration) { $mainRow += " · $duration" }
+if ($wrapAt -gt 0) { $mainRow = Join-PulseRow ($mainRow -split ' · ') ' · ' }
+Write-Host "${mainRow}${defaultRateSegment}${alert_segment}"
 
 # Always exit success — a non-zero exit makes Claude Code render an empty statusline
 exit 0

@@ -31,6 +31,7 @@ setup() {
     # failed "taboola: shows API cost". Tests that exercise a hide switch set
     # it per-invocation with an env prefix.
     unset CLAUDE_PULSE_HIDE_COST CLAUDE_PULSE_HIDE_DIFF CLAUDE_PULSE_HIDE_SPEND
+    unset CLAUDE_PULSE_HIDE_RESET CLAUDE_PULSE_HIDE_DURATION
     # Sandbox the spend cache so a real ~/.cache/spend-today/today.json never
     # adds a "day ~$X" segment to other suites' output. test_spend.sh points
     # this at its own file per-invocation.
