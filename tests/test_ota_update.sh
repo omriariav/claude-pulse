@@ -1,6 +1,6 @@
 #!/bin/bash
 # test_ota_update.sh: End-to-end OTA update simulation
-# Creates a fake v3.0.1 release, serves it locally, runs update.sh, verifies results
+# Serve a local patch release and verify successful and interrupted updates.
 
 set -euo pipefail
 
@@ -14,28 +14,59 @@ check() { if eval "$2"; then pass "$1"; else fail "$1 — $2"; fi; }
 
 # --- Setup isolated test environment ---
 TEST_DIR=$(mktemp -d)
-FAKE_CLAUDE_DIR="${TEST_DIR}/claude"
-FAKE_CACHE_DIR="${TEST_DIR}/cache"
-FAKE_STATE_DIR="${TEST_DIR}/state"
+export HOME="$TEST_DIR/home"
+FAKE_CLAUDE_DIR="$HOME/.claude"
+FAKE_CACHE_DIR="$HOME/.cache/claude-pulse"
+FAKE_STATE_DIR="$HOME/.local/state/claude-pulse"
 FAKE_STAGING="${FAKE_CACHE_DIR}/staging"
 MOCK_RELEASE_DIR="${TEST_DIR}/mock-release"
 MOCK_SERVER_PORT=$((RANDOM % 10000 + 20000))
 MOCK_SERVER_PID=""
 
 cleanup() {
-    [[ -n "$MOCK_SERVER_PID" ]] && kill "$MOCK_SERVER_PID" 2>/dev/null || true
+    if [[ -n "$MOCK_SERVER_PID" ]]; then
+        kill "$MOCK_SERVER_PID" 2>/dev/null || true
+        wait "$MOCK_SERVER_PID" 2>/dev/null || true
+    fi
     rm -rf "$TEST_DIR"
 }
 trap cleanup EXIT
 
 mkdir -p "$FAKE_CLAUDE_DIR" "$FAKE_CACHE_DIR" "$FAKE_STATE_DIR" "$MOCK_RELEASE_DIR"
 
+# The run after a successful update consumes its restart request. Never contact launchd.
+mkdir "$TEST_DIR/bin"
+export LAUNCHCTL_LOG="$TEST_DIR/launchctl.log"
+: > "$LAUNCHCTL_LOG"
+cat > "$TEST_DIR/bin/launchctl" <<'SH'
+#!/bin/bash
+printf '%s\n' "$@" "" >> "$LAUNCHCTL_LOG"
+SH
+chmod +x "$TEST_DIR/bin/launchctl"
+export PATH="$TEST_DIR/bin:$PATH"
+unset BASH_ENV RED_ALERT_MODE RED_ALERT_CITIES CLAUDE_PULSE_CACHE_DIR
+PULSE_INPUT='{"cwd":"/test","model":{"id":"claude-opus-4-6"},"context_window":{"total_input_tokens":50000,"total_output_tokens":5000,"context_window_size":200000}}'
+
+run_update() {
+    if [[ "$(command -v launchctl)" != "$TEST_DIR/bin/launchctl" ]]; then
+        echo "Refusing to run updater without fake launchctl" >&2
+        exit 1
+    fi
+    CLAUDE_PULSE_AUTO_UPDATE="$1" bash "${2:-$TEST_DIR/test_update.sh}" 2>&1
+}
+
+# Both BSD and GNU sed accept a backup suffix attached to -i.
+edit_fixture() {
+    sed -i.bak "$1" "$2"
+    rm -f "$2.bak"
+}
+
 echo "=== OTA Update QA Test ==="
 echo "Test dir: $TEST_DIR"
 echo ""
 
-# --- Phase 1: Install "current" v3.0.0 ---
-echo "--- Setup: Install v3.0.0 as current ---"
+# --- Phase 1: Install the current version ---
+echo "--- Setup: Install current version ---"
 cp "$SCRIPT_DIR/claude-pulse" "$FAKE_CLAUDE_DIR/statusline-command.sh"
 cp "$SCRIPT_DIR/red-alert-daemon.sh" "$FAKE_CLAUDE_DIR/red-alert-daemon.sh"
 cp "$SCRIPT_DIR/update.sh" "$FAKE_CLAUDE_DIR/update.sh"
@@ -66,15 +97,15 @@ for cmd in setup-statusline update-pulse uninstall-statusline uninstall-red-aler
 done
 
 # Bump version in the fake release
-sed -i '' "s/v${current_ver}/v${FAKE_VER}/" "$FAKE_RELEASE_SRC/claude-pulse"
-sed -i '' "s/v${current_ver}/v${FAKE_VER}/" "$FAKE_RELEASE_SRC/red-alert-daemon.sh"
-sed -i '' "s/v${current_ver}/v${FAKE_VER}/" "$FAKE_RELEASE_SRC/update.sh"
+edit_fixture "s/v${current_ver}/v${FAKE_VER}/" "$FAKE_RELEASE_SRC/claude-pulse"
+edit_fixture "s/v${current_ver}/v${FAKE_VER}/" "$FAKE_RELEASE_SRC/red-alert-daemon.sh"
+edit_fixture "s/v${current_ver}/v${FAKE_VER}/" "$FAKE_RELEASE_SRC/update.sh"
 
 # Create tarball (GitHub format: top-level directory)
 (cd "$MOCK_RELEASE_DIR" && tar czf release.tar.gz omriariav-claude-pulse-abc1234/)
 check "tarball created" '[[ -f "$MOCK_RELEASE_DIR/release.tar.gz" ]]'
 
-new_ver_in_tarball=$(tar xzf "$MOCK_RELEASE_DIR/release.tar.gz" -C /tmp --include='*/claude-pulse' -O 2>/dev/null | sed -n '2s/.*v\([0-9.]*\).*/\1/p')
+new_ver_in_tarball=$(tar -xzOf "$MOCK_RELEASE_DIR/release.tar.gz" omriariav-claude-pulse-abc1234/claude-pulse 2>/dev/null | sed -n '2s/.*v\([0-9.]*\).*/\1/p')
 check "tarball has v${FAKE_VER}" '[[ "$new_ver_in_tarball" == "$FAKE_VER" ]]'
 
 # --- Phase 3: Start mock HTTP server ---
@@ -106,7 +137,7 @@ cat > "${MOCK_RELEASE_DIR}/api_response.json" <<EOF
 EOF
 
 # Start simple HTTP server
-(cd "$MOCK_RELEASE_DIR" && python3 -m http.server "$MOCK_SERVER_PORT" >/dev/null 2>&1) &
+(cd "$MOCK_RELEASE_DIR" && exec python3 -m http.server "$MOCK_SERVER_PORT" --bind 127.0.0.1 >/dev/null 2>&1) &
 MOCK_SERVER_PID=$!
 
 # Poll for readiness instead of a fixed sleep — a loaded CI runner can take
@@ -142,31 +173,109 @@ if semver_gt "3.1.0" "3.0.9"; then pass "3.1.0 > 3.0.9"; else fail "3.1.0 > 3.0.
 if ! semver_gt "3.0.0" "3.0.0"; then pass "3.0.0 == 3.0.0 (not gt)"; else fail "3.0.0 == 3.0.0"; fi
 if ! semver_gt "2.9.0" "3.0.0"; then pass "2.9.0 < 3.0.0 (not gt)"; else fail "2.9.0 < 3.0.0"; fi
 
-# --- Phase 5: Run full OTA flow ---
-echo ""
-echo "--- Test: Full OTA auto-update flow ---"
-
-# Create patched update.sh: copy original, then override paths and API URL
+# Create patched update.sh: keep the real paths under the temporary HOME
 cp "$SCRIPT_DIR/update.sh" "${TEST_DIR}/test_update.sh"
 chmod +x "${TEST_DIR}/test_update.sh"
-# Override paths (use | as sed delimiter to avoid path escaping issues)
-sed -i '' "s|CLAUDE_DIR=\"\$HOME/.claude\"|CLAUDE_DIR=\"${FAKE_CLAUDE_DIR}\"|" "${TEST_DIR}/test_update.sh"
-sed -i '' "s|CACHE_DIR=\"\$HOME/.cache/claude-pulse\"|CACHE_DIR=\"${FAKE_CACHE_DIR}\"|" "${TEST_DIR}/test_update.sh"
-sed -i '' "s|STATE_DIR=\"\$HOME/.local/state/claude-pulse\"|STATE_DIR=\"${FAKE_STATE_DIR}\"|" "${TEST_DIR}/test_update.sh"
 # Override GitHub API URL to point at local mock server
-sed -i '' "s|https://api.github.com/repos/\${REPO}/releases/latest|http://localhost:${MOCK_SERVER_PORT}/api_response.json|" "${TEST_DIR}/test_update.sh"
+edit_fixture "s|https://api.github.com/repos/\${REPO}/releases/latest|http://localhost:${MOCK_SERVER_PORT}/api_response.json|" "${TEST_DIR}/test_update.sh"
 # Remove HTTPS-only restriction for local HTTP mock server
-sed -i '' "s|--proto '=https' --tlsv1.2 ||g" "${TEST_DIR}/test_update.sh"
+edit_fixture "s|--proto '=https' --tlsv1.2 ||g" "${TEST_DIR}/test_update.sh"
 # Disable gh CLI in test (mock server is HTTP, not GitHub API)
-sed -i '' 's|command -v gh|command -v _gh_disabled_for_test|g' "${TEST_DIR}/test_update.sh"
+edit_fixture 's|command -v gh|command -v _gh_disabled_for_test|g' "${TEST_DIR}/test_update.sh"
 # Allow localhost in domain pinning for mock server
-sed -i '' "s|ALLOWED_HOSTS=\"github.com api.github.com\"|ALLOWED_HOSTS=\"github.com api.github.com localhost\"|" "${TEST_DIR}/test_update.sh"
+edit_fixture "s|ALLOWED_HOSTS=\"github.com api.github.com\"|ALLOWED_HOSTS=\"github.com api.github.com localhost\"|" "${TEST_DIR}/test_update.sh"
 
-# Clear rate limit
+# --- Phase 5: Rejected releases and interrupted apply ---
+UPDATE_LOG="$FAKE_STATE_DIR/update.log"
+ARCHIVE="$MOCK_RELEASE_DIR/release.tar.gz"
+
+check_old_install() {
+    local scenario="$1" file source output
+    for file in statusline-command.sh red-alert-daemon.sh update.sh; do
+        source="$SCRIPT_DIR/$file"
+        if [[ "$file" == statusline-command.sh ]]; then source="$SCRIPT_DIR/claude-pulse"; fi
+        if cmp -s "$source" "$FAKE_CLAUDE_DIR/$file" && [[ -x "$FAKE_CLAUDE_DIR/$file" ]] &&
+            bash -n "$FAKE_CLAUDE_DIR/$file"; then
+            pass "$scenario: original $file intact and executable"
+        else
+            fail "$scenario: original $file missing, changed or unusable"
+        fi
+    done
+    # Exercise the installed entry point without starting the daemon or updater.
+    if output=$(CLAUDE_PULSE_DENSITY=heavy "$FAKE_CLAUDE_DIR/statusline-command.sh" \
+        <<< "$PULSE_INPUT") &&
+        [[ "$output" == *"Opus 4.6"* ]]; then
+        pass "$scenario: installed statusline runs"
+    else
+        fail "$scenario: installed statusline failed"
+    fi
+}
+
+check_rejected_archive() {
+    local scenario="$1" reason="$2" hash
+    # Recompute the checksum so the broken archive reaches validation.
+    hash=$(shasum -a 256 "$ARCHIVE" | cut -d' ' -f1)
+    echo "$hash  claude-pulse-v$FAKE_VER.tar.gz" > "$MOCK_RELEASE_DIR/checksums.sha256"
+    rm -f "$FAKE_CACHE_DIR/last_update_check"
+    : > "$UPDATE_LOG"
+    if run_update auto; then
+        fail "$scenario: updater accepted the archive"
+    else
+        pass "$scenario: updater rejected the archive"
+    fi
+    check "$scenario: checksum verified" 'grep -Fq "Checksum verified" "$UPDATE_LOG"'
+    check "$scenario: logged $reason" 'grep -Fq "$reason" "$UPDATE_LOG"'
+    check "$scenario: staging removed" '[[ ! -e "$FAKE_STAGING" ]]'
+    check_old_install "$scenario"
+}
+
+echo "--- Test: Invalid archives with matching checksums ---"
+cp "$ARCHIVE" "$TEST_DIR/good.tar.gz"
+head -c 32 "$TEST_DIR/good.tar.gz" > "$ARCHIVE"
+check_rejected_archive "truncated archive" "Extraction failed"
+
+(cd "$MOCK_RELEASE_DIR" && tar czf release.tar.gz \
+    omriariav-claude-pulse-abc1234/claude-pulse omriariav-claude-pulse-abc1234/update.sh)
+check_rejected_archive "missing daemon" "Validation failed: missing red-alert-daemon.sh"
+cp "$TEST_DIR/good.tar.gz" "$ARCHIVE"
+echo "$TARBALL_HASH  claude-pulse-v$FAKE_VER.tar.gz" > "$MOCK_RELEASE_DIR/checksums.sha256"
+
+echo "--- Test: Interrupted apply ---"
+# Stop just after the first real swap, before the daemon or updater is replaced.
+interrupted="$TEST_DIR/interrupted.sh"
+cp "$TEST_DIR/test_update.sh" "$interrupted"
+edit_fixture '/mv -f .*\/statusline-command\.sh"$/s/$/; exit 97/' "$interrupted"
+rm -f "$FAKE_CACHE_DIR/last_update_check"
+: > "$UPDATE_LOG"
+status=0
+run_update auto "$interrupted" || status=$?
+if [[ "$status" == 97 ]] && cmp -s "$FAKE_RELEASE_SRC/claude-pulse" "$FAKE_CLAUDE_DIR/statusline-command.sh"; then
+    pass "interrupted after first swap"
+else
+    fail "did not interrupt after the first swap (exit $status)"
+fi
+check "daemon not swapped" 'cmp -s "$SCRIPT_DIR/red-alert-daemon.sh" "$FAKE_CLAUDE_DIR/red-alert-daemon.sh"'
+check "apply marker survives interruption" '[[ -f "$FAKE_CACHE_DIR/apply_in_progress" ]]'
+
+# On the next eligible check, offer no newer release so a retry cannot hide
+# the state left by recovery.
+echo 0 > "$FAKE_CACHE_DIR/last_update_check"
+cp "$MOCK_RELEASE_DIR/api_response.json" "$TEST_DIR/release.json"
+printf '{"tag_name":"v%s"}\n' "$current_ver" > "$MOCK_RELEASE_DIR/api_response.json"
+run_update auto
+check "logged interrupted apply and rollback" 'grep -Fq "Crash recovery: incomplete apply of v$FAKE_VER detected, rolling back to v$current_ver" "$UPDATE_LOG"'
+check "recovery cleared apply marker" '[[ ! -e "$FAKE_CACHE_DIR/apply_in_progress" ]]'
+check_old_install "interrupted apply"
+cp "$TEST_DIR/release.json" "$MOCK_RELEASE_DIR/api_response.json"
+
+echo "--- Test: Full OTA auto-update flow ---"
+# Make the successful apply create its own backup.
+rm -rf "$FAKE_CACHE_DIR/versions/v$current_ver"
+: > "$UPDATE_LOG"
 rm -f "${FAKE_CACHE_DIR}/last_update_check"
 
 # Run auto-update
-CLAUDE_PULSE_AUTO_UPDATE=auto bash "${TEST_DIR}/test_update.sh" 2>&1 || true
+run_update auto
 
 # Verify results
 echo ""
@@ -192,6 +301,7 @@ notif_ver=$(head -1 "$FAKE_CACHE_DIR/update_notification" 2>/dev/null)
 check "notification shows v${FAKE_VER}" '[[ "$notif_ver" == "$FAKE_VER" ]]'
 
 check "daemon restart marker created" '[[ -f "$FAKE_STATE_DIR/daemon_restart_requested" ]]'
+check "restart deferred until next run" '[[ ! -s "$LAUNCHCTL_LOG" ]]'
 
 check "staging cleaned up" '[[ ! -d "$FAKE_STAGING" ]]'
 
@@ -215,7 +325,7 @@ fi
 echo ""
 echo "--- Test: Bad checksum rejection ---"
 
-# Reset: reinstall v3.0.0
+# Reset to the current version.
 cp "$SCRIPT_DIR/claude-pulse" "$FAKE_CLAUDE_DIR/statusline-command.sh"
 cp "$SCRIPT_DIR/red-alert-daemon.sh" "$FAKE_CLAUDE_DIR/red-alert-daemon.sh"
 rm -f "${FAKE_CACHE_DIR}/last_update_check"
@@ -224,7 +334,8 @@ rm -rf "${FAKE_CACHE_DIR}/update.lock"
 # Corrupt the checksum file on the server
 echo "0000000000000000000000000000000000000000000000000000000000000000  claude-pulse-v${FAKE_VER}.tar.gz" > "${MOCK_RELEASE_DIR}/checksums.sha256"
 
-CLAUDE_PULSE_AUTO_UPDATE=auto bash "${TEST_DIR}/test_update.sh" 2>&1 || true
+run_update auto || true
+check "restart marker consumed" '[[ ! -e "$FAKE_STATE_DIR/daemon_restart_requested" ]]'
 
 bad_cksum_ver=$(sed -n '2s/.*v\([0-9.]*\).*/\1/p' "$FAKE_CLAUDE_DIR/statusline-command.sh")
 check "bad checksum: files NOT updated" '[[ "$bad_cksum_ver" == "$current_ver" ]]'
@@ -237,13 +348,13 @@ echo "${TARBALL_HASH}  claude-pulse-v${FAKE_VER}.tar.gz" > "${MOCK_RELEASE_DIR}/
 echo ""
 echo "--- Test: Notify-only mode ---"
 
-# Reset: reinstall v3.0.0
+# Reset to the current version.
 cp "$SCRIPT_DIR/claude-pulse" "$FAKE_CLAUDE_DIR/statusline-command.sh"
 cp "$SCRIPT_DIR/red-alert-daemon.sh" "$FAKE_CLAUDE_DIR/red-alert-daemon.sh"
 rm -f "$FAKE_CACHE_DIR/last_update_check" "$FAKE_CACHE_DIR/update_notification" "$FAKE_CACHE_DIR/update_available"
 rm -rf "$FAKE_CACHE_DIR/update.lock"
 
-CLAUDE_PULSE_AUTO_UPDATE=notify bash "${TEST_DIR}/test_update.sh" 2>&1 || true
+run_update notify
 
 notify_ver=$(sed -n '2s/.*v\([0-9.]*\).*/\1/p' "$FAKE_CLAUDE_DIR/statusline-command.sh")
 check "notify mode: files NOT updated (still v${current_ver})" '[[ "$notify_ver" == "$current_ver" ]]'
@@ -260,7 +371,7 @@ rm -f "$FAKE_CACHE_DIR/last_update_check"
 rm -rf "$FAKE_CACHE_DIR/update.lock"
 mkdir -p "$FAKE_CACHE_DIR/update.lock"  # simulate held lock
 
-CLAUDE_PULSE_AUTO_UPDATE=auto bash "${TEST_DIR}/test_update.sh" 2>&1 || true
+run_update auto
 lock_ver=$(sed -n '2s/.*v\([0-9.]*\).*/\1/p' "$FAKE_CLAUDE_DIR/statusline-command.sh")
 check "singleton lock: second run exits without updating" '[[ "$lock_ver" == "$current_ver" ]]'
 
@@ -273,7 +384,7 @@ echo "--- Test: Rate limiting ---"
 rm -rf "$FAKE_CACHE_DIR/update.lock"
 date +%s > "$FAKE_CACHE_DIR/last_update_check"  # just checked
 
-CLAUDE_PULSE_AUTO_UPDATE=auto bash "${TEST_DIR}/test_update.sh" 2>&1 || true
+run_update auto
 still_ver=$(sed -n '2s/.*v\([0-9.]*\).*/\1/p' "$FAKE_CLAUDE_DIR/statusline-command.sh")
 check "rate limit: skips check within 1 hour" '[[ "$still_ver" == "$current_ver" ]]'
 
@@ -288,16 +399,26 @@ mkdir -p "$BADGE_CACHE"
 
 # Simulate auto-update notification
 printf '%s\n%s' "$FAKE_VER" "$(date +%s)" > "$BADGE_CACHE/update_notification"
-badge_output=$(echo '{"cwd":"/test","model":{"id":"claude-opus-4-6"},"context_window":{"total_input_tokens":50000,"total_output_tokens":5000,"context_window_size":200000}}' | CLAUDE_PULSE_CACHE_DIR="$BADGE_CACHE" CLAUDE_PULSE_DENSITY=heavy bash "$SCRIPT_DIR/claude-pulse" 2>/dev/null)
+badge_output=$(echo "$PULSE_INPUT" | CLAUDE_PULSE_CACHE_DIR="$BADGE_CACHE" CLAUDE_PULSE_DENSITY=heavy bash "$SCRIPT_DIR/claude-pulse" 2>/dev/null)
 check "badge: shows update version" 'echo "$badge_output" | grep -q "Updated to v${FAKE_VER}"'
 check "badge: shows refresh emoji" 'echo "$badge_output" | grep -q "🔄"'
 rm -f "$BADGE_CACHE/update_notification"
 
 # Simulate notify-mode available
 printf '%s\n%s' "$FAKE_VER" "/tmp/staged" > "$BADGE_CACHE/update_available"
-avail_output=$(echo '{"cwd":"/test","model":{"id":"claude-opus-4-6"},"context_window":{"total_input_tokens":50000,"total_output_tokens":5000,"context_window_size":200000}}' | CLAUDE_PULSE_CACHE_DIR="$BADGE_CACHE" CLAUDE_PULSE_DENSITY=heavy bash "$SCRIPT_DIR/claude-pulse" 2>/dev/null)
+avail_output=$(echo "$PULSE_INPUT" | CLAUDE_PULSE_CACHE_DIR="$BADGE_CACHE" CLAUDE_PULSE_DENSITY=heavy bash "$SCRIPT_DIR/claude-pulse" 2>/dev/null)
 check "badge: shows available version" 'echo "$avail_output" | grep -q "available"'
 rm -f "$BADGE_CACHE/update_available"
+
+if [[ "$OSTYPE" == darwin* ]]; then
+    if printf 'kickstart\n-k\ngui/%s/com.claude-pulse.red-alert\n\n' "$(id -u)" | cmp -s - "$LAUNCHCTL_LOG"; then
+        pass "fake launchctl received exactly one restart for the alert service"
+    else
+        fail "unexpected fake launchctl log: $(cat "$LAUNCHCTL_LOG")"
+    fi
+else
+    check "no launchctl calls outside macOS" '[[ ! -s "$LAUNCHCTL_LOG" ]]'
+fi
 
 # --- Results ---
 echo ""
