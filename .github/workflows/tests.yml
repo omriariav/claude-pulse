@@ -10,8 +10,7 @@ permissions:
 
 jobs:
   test:
-    # macOS runner matches the script's real target: bash 3.2 + BSD tooling
-    # (the suite uses BSD `sed -i ''` and `tail -r`, which differ on Linux).
+    # Exercise the system Bash 3.2 and BSD tools on macOS.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
