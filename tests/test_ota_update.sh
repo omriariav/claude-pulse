@@ -137,7 +137,8 @@ cat > "${MOCK_RELEASE_DIR}/api_response.json" <<EOF
 EOF
 
 # Start simple HTTP server
-(cd "$MOCK_RELEASE_DIR" && exec python3 -m http.server "$MOCK_SERVER_PORT" --bind 127.0.0.1 >/dev/null 2>&1) &
+REQUEST_LOG="$TEST_DIR/requests.log"
+(cd "$MOCK_RELEASE_DIR" && exec python3 -m http.server "$MOCK_SERVER_PORT" --bind 127.0.0.1 >/dev/null 2>>"$REQUEST_LOG") &
 MOCK_SERVER_PID=$!
 
 # Poll for readiness instead of a fixed sleep — a loaded CI runner can take
@@ -247,6 +248,7 @@ cp "$TEST_DIR/test_update.sh" "$interrupted"
 edit_fixture '/mv -f .*\/statusline-command\.sh"$/s/$/; exit 97/' "$interrupted"
 rm -f "$FAKE_CACHE_DIR/last_update_check"
 : > "$UPDATE_LOG"
+: > "$REQUEST_LOG"
 status=0
 run_update auto "$interrupted" || status=$?
 if [[ "$status" == 97 ]] && cmp -s "$FAKE_RELEASE_SRC/claude-pulse" "$FAKE_CLAUDE_DIR/statusline-command.sh"; then
@@ -257,16 +259,22 @@ fi
 check "daemon not swapped" 'cmp -s "$SCRIPT_DIR/red-alert-daemon.sh" "$FAKE_CLAUDE_DIR/red-alert-daemon.sh"'
 check "apply marker survives interruption" '[[ -f "$FAKE_CACHE_DIR/apply_in_progress" ]]'
 
-# On the next eligible check, offer no newer release so a retry cannot hide
-# the state left by recovery.
-echo 0 > "$FAKE_CACHE_DIR/last_update_check"
-cp "$MOCK_RELEASE_DIR/api_response.json" "$TEST_DIR/release.json"
-printf '{"tag_name":"v%s"}\n' "$current_ver" > "$MOCK_RELEASE_DIR/api_response.json"
+# Keep the real check timestamp and the newer release available on retry.
+check "interrupted updater checked for a release" 'grep -Fq "GET /api_response.json" "$REQUEST_LOG"'
+: > "$REQUEST_LOG"
+mkdir "$FAKE_CACHE_DIR/update.lock"
+run_update auto
+check "held lock defers recovery" '[[ -f "$FAKE_CACHE_DIR/apply_in_progress" ]] && cmp -s "$FAKE_RELEASE_SRC/claude-pulse" "$FAKE_CLAUDE_DIR/statusline-command.sh"'
+rmdir "$FAKE_CACHE_DIR/update.lock"
+
 run_update auto
 check "logged interrupted apply and rollback" 'grep -Fq "Crash recovery: incomplete apply of v$FAKE_VER detected, rolling back to v$current_ver" "$UPDATE_LOG"'
 check "recovery cleared apply marker" '[[ ! -e "$FAKE_CACHE_DIR/apply_in_progress" ]]'
+check "immediate recovery made no HTTP requests" '[[ ! -s "$REQUEST_LOG" ]]'
 check_old_install "interrupted apply"
-cp "$TEST_DIR/release.json" "$MOCK_RELEASE_DIR/api_response.json"
+
+run_update auto
+check "ordinary retry within the hour made no HTTP requests" '[[ ! -s "$REQUEST_LOG" ]]'
 
 echo "--- Test: Full OTA auto-update flow ---"
 # Make the successful apply create its own backup.
