@@ -60,17 +60,6 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
 fi
 trap 'rm -rf "$LOCK_DIR"' EXIT
 
-# Rate limit: skip if last check < 1 hour ago
-LAST_CHECK_FILE="${CACHE_DIR}/last_update_check"
-if [[ -f "$LAST_CHECK_FILE" ]]; then
-    last_check=$(cat "$LAST_CHECK_FILE" 2>/dev/null || echo 0)
-    now=$(date +%s)
-    if (( now - last_check < 3600 )); then
-        log "Rate limited (last check $(( now - last_check ))s ago)"
-        exit 0
-    fi
-fi
-
 # Extract current installed version from line 2 of statusline script
 get_installed_version() {
     sed -n '2s/.*v\([0-9.]*\).*/\1/p' "${CLAUDE_DIR}/statusline-command.sh" 2>/dev/null
@@ -371,7 +360,18 @@ if [[ -f "$_apply_marker" ]]; then
     rm -f "$_apply_marker"
 fi
 
-# Always handle pending daemon restarts first
+# Rate limit: skip if last check < 1 hour ago
+LAST_CHECK_FILE="${CACHE_DIR}/last_update_check"
+if [[ -f "$LAST_CHECK_FILE" ]]; then
+    last_check=$(cat "$LAST_CHECK_FILE" 2>/dev/null || echo 0)
+    now=$(date +%s)
+    if (( now - last_check < 3600 )); then
+        log "Rate limited (last check $(( now - last_check ))s ago)"
+        exit 0
+    fi
+fi
+
+# Handle pending daemon restarts before checking for updates
 handle_daemon_restart
 
 current_ver=$(get_installed_version)
