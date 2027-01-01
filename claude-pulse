@@ -1,5 +1,5 @@
 #!/bin/bash
-# claude-pulse v3.7.0: Real-time token usage for Claude Code status line
+# claude-pulse v3.7.1: Real-time token usage for Claude Code status line
 # Uses billing API (transcript) for accurate FULL context usage
 # Falls back to native context_window when transcript unavailable
 # Displays current model name and AI-generated conversation names
@@ -1064,7 +1064,11 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
             if [[ "$density" == "minimal" ]]; then
                 alert_indicator="${C_YELLOW}🟡${_debug_suffix}${reset}"
             else
-                alert_indicator="${C_YELLOW}🟡 Daemon v${_running_ver} (update pending)${_debug_suffix}${reset}"
+                _restart_hint="restart manually"
+                if [[ "$OSTYPE" == darwin* ]]; then
+                    _restart_hint="restarts next session"
+                fi
+                alert_indicator="${C_YELLOW}🟡 Daemon v${_running_ver} (${_restart_hint})${_debug_suffix}${reset}"
             fi
         elif [[ -z "$alert_segment" ]]; then
             if [[ "$density" == "minimal" ]]; then

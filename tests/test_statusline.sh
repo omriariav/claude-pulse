@@ -360,13 +360,17 @@ export RED_ALERT_STATE_DIR="$TEST_TMPDIR"
 echo "0.0.0" > "${TEST_TMPDIR}/daemon_version"
 setup_mock_daemon
 setup_expired_state "1" '["תל אביב"]'
-_min_mismatch=$(echo '{"cwd":"/test","model":{"id":"claude-opus-4-6"},"context_window":{"total_input_tokens":50000,"total_output_tokens":5000,"context_window_size":200000}}' | HOME="$_fake_home" CLAUDE_PULSE_DENSITY=minimal "$PULSE" 2>/dev/null)
+_mismatch_input='{"cwd":"/test","model":{"id":"claude-opus-4-6"},"context_window":{"total_input_tokens":50000,"total_output_tokens":5000,"context_window_size":200000}}'
+_min_mismatch=$(HOME="$_fake_home" CLAUDE_PULSE_DENSITY=minimal "$PULSE" <<< "$_mismatch_input" 2>/dev/null)
 assert_contains "$_min_mismatch" "🟡" "minimal: shows yellow circle for version mismatch"
-assert_not_contains "$_min_mismatch" "update pending" "minimal: no 'update pending' text"
+assert_not_contains "$_min_mismatch" "Daemon v" "minimal: hides daemon version"
+assert_not_contains "$_min_mismatch" "restart" "minimal: hides restart hint"
 
-# test_regular_version_mismatch: same in regular → full text
-_reg_mismatch=$(echo '{"cwd":"/test","model":{"id":"claude-opus-4-6"},"context_window":{"total_input_tokens":50000,"total_output_tokens":5000,"context_window_size":200000}}' | HOME="$_fake_home" CLAUDE_PULSE_DENSITY=regular "$PULSE" 2>/dev/null)
-assert_contains "$_reg_mismatch" "🟡 Daemon v0.0.0 (update pending)" "regular: shows full version mismatch text"
+# Only the macOS SessionStart hook restarts the daemon.
+_mac_mismatch=$(HOME="$_fake_home" OSTYPE=darwin CLAUDE_PULSE_DENSITY=regular "$PULSE" <<< "$_mismatch_input" 2>/dev/null)
+assert_contains "$_mac_mismatch" "🟡 Daemon v0.0.0 (restarts next session)" "regular: shows when macOS restarts the daemon"
+_linux_mismatch=$(HOME="$_fake_home" OSTYPE=linux-gnu CLAUDE_PULSE_DENSITY=regular "$PULSE" <<< "$_mismatch_input" 2>/dev/null)
+assert_contains "$_linux_mismatch" "🟡 Daemon v0.0.0 (restart manually)" "regular: Linux needs a manual restart"
 rm -f "${TEST_TMPDIR}/daemon_version"
 rm -rf "$_fake_home"
 unset RED_ALERT_STATE_DIR
