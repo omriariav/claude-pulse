@@ -1,5 +1,13 @@
 # Release Notes
 
+## v3.7.1 - Faster update recovery and clearer restart hints
+
+**Released:** January 1, 2027
+
+- **Interrupted updates (#57)** — If an update stops halfway, the updater restores the previous version at the next start when it can take the update lock. It no longer waits for the hourly check.
+- **Alert daemon (#30)** — If the running version is out of date, the status line says “restarts next session” on macOS and “restart manually” on Linux. Minimal mode still shows only 🟡.
+- Tests now cover damaged downloads and interrupted updates without restarting the real alert service (#56).
+
 ## v3.7.0 - Reset times and session duration
 
 **Released:** December 30, 2026
