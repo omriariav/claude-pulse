@@ -51,6 +51,10 @@ function Test-StatusLine {
         $envs.Remove($key)
     }
     if ($Hide) { $envs["CLAUDE_PULSE_HIDE_$Hide"] = '1' }
+    if ($Fields -eq 'debug') {
+        $envs['CLAUDE_PULSE_DEBUG_RATE_LIMITS'] = '1'
+        $envs['CLAUDE_PULSE_DEBUG_RATE_LIMITS_FILE'] = 'debug.json'
+    }
 
     $proc = [Diagnostics.Process]::Start($info)
     try {
@@ -67,6 +71,13 @@ function Test-StatusLine {
             if ($text -notmatch "\n") { throw "$case did not wrap" }
             foreach ($line in ($text -split '\r?\n')) {
                 if ($line.Length -gt 43) { throw "$case too wide $line" }
+            }
+        }
+        if ($Fields -eq 'debug') {
+            $debugFile = Join-Path $root 'debug.json'
+            $capture = Get-Content -LiteralPath $debugFile -Raw | ConvertFrom-Json
+            if (($capture.rate_limit_keys -join ',') -ne 'five_hour,seven_day') {
+                throw "Unexpected rate limit keys in $debugFile"
             }
         }
         Write-Host "PASS $case"
@@ -93,6 +104,7 @@ try {
     Test-StatusLine heavy reset @($five, $seven) @("$watch")
     Test-StatusLine regular both @("$watch 1h23m", '7d:50%') @('% (') -Hide RESET
     Test-StatusLine regular both @($five, $seven) @("$watch", '1h23m') -Hide DURATION
+    Test-StatusLine regular debug @('5h:82%') @()
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }
