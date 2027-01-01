@@ -7,6 +7,18 @@ setup
 
 PULSE="$TESTS_DIR/../claude-pulse"
 
+# Make amq available even in CI. Its "env --session-name" returns no
+# session, so only the test's launch records and squad files supply identity.
+unset AM_ROOT AM_BASE_ROOT AM_ME TMUX_PANE
+mkdir -p "$TEST_TMPDIR/bin" || exit 1
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$TEST_TMPDIR/bin/amq" || exit 1
+chmod +x "$TEST_TMPDIR/bin/amq" || exit 1
+export PATH="$TEST_TMPDIR/bin:$PATH"
+if [[ "$(command -v amq)" != "$TEST_TMPDIR/bin/amq" ]]; then
+    echo "Expected the test's fake amq on PATH" >&2
+    exit 1
+fi
+
 # Run claude-pulse in taboola mode with a given cwd and extra JSON merged in.
 run_taboola() {
     local cwd="$1"; local extra="$2"; [[ -z "$extra" ]] && extra="{}"
@@ -106,15 +118,11 @@ assert_contains "$out" "proj" "taboola: NO_COLOR still renders content"
 squad_dir="$TEST_TMPDIR/squad"
 mkdir -p "$squad_dir/.amq-squad" "$squad_dir/sub"
 echo '{"workstream":"my-squad","members":[]}' > "$squad_dir/.amq-squad/team.json"
-if command -v amq &>/dev/null; then
-    out=$(run_taboola "$squad_dir/sub" | strip)
-    assert_contains "$out" "amq:my-squad" "taboola: amq team from nearest team.json (walks up)"
-    # Non-squad dir (amq installed but no team/session) → amq:n/a
-    out=$(run_taboola "/tmp" | strip)
-    assert_contains "$out" "amq:n/a" "taboola: amq:n/a when amq present but no squad"
-else
-    echo "  (skipping amq tests — amq not installed)"
-fi
+out=$(run_taboola "$squad_dir/sub" | strip)
+assert_contains "$out" "amq:my-squad" "taboola: amq team from nearest team.json (walks up)"
+# Non-squad dir (amq installed but no team/session) → amq:n/a
+out=$(run_taboola "/tmp" | strip)
+assert_contains "$out" "amq:n/a" "taboola: amq:n/a when amq present but no squad"
 
 # --- Regression: current pane must resolve its OWN profile, not the first/
 # default profile found on disk (the amq:<profile>/<session>@<handle> form). ---
@@ -122,7 +130,7 @@ fi
 # active pane was launched from the named profile codex-v2-11-0 (session v2-11-0,
 # handle developer). Expected: amq:codex-v2-11-0/v2-11-0@developer — never the
 # stale v1-0-0-reshape.
-if command -v amq &>/dev/null; then
+test_amq_profiles() {
     LAYER="io.github.omriariav.amq-squad"
     proj="$TEST_TMPDIR/squad-profiles"
     mkdir -p "$proj/.amq-squad/teams"
@@ -255,9 +263,8 @@ EOF
         CLAUDE_PULSE_DENSITY=taboola "$PULSE" 2>/dev/null | strip)
     assert_contains "$out" "amq:codex-v2-12-0/v2-12-0@developer" "taboola: stale AM_ROOT still recovers via pane-id"
     assert_not_contains "$out" "amq:?" "taboola: stale AM_ROOT does not degrade to ambiguous when pane resolvable"
-else
-    echo "  (skipping amq profile-resolution tests — amq not installed)"
-fi
+}
+test_amq_profiles
 
 # Exit code is 0 (statusline must never fail-exit, or Claude Code renders nothing)
 echo '{"cwd":"/tmp","model":{"id":"claude-opus-4-8"},"context_window":{"total_input_tokens":40000,"total_output_tokens":2000,"context_window_size":200000}}' \

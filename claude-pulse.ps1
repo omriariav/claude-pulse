@@ -340,7 +340,9 @@ if ($env:CLAUDE_PULSE_DEBUG_RATE_LIMITS -eq '1') {
     if (-not (Test-Path $rlDebugFile)) {
         try {
             $rlDebugDir = Split-Path $rlDebugFile -Parent
-            if ($rlDebugDir -and -not (Test-Path $rlDebugDir)) {
+            if (-not $rlDebugDir) {
+                $rlDebugDir = '.'
+            } elseif (-not (Test-Path $rlDebugDir)) {
                 New-Item -ItemType Directory -Path $rlDebugDir -Force | Out-Null
             }
             $rlKeys = @()
