@@ -41,10 +41,15 @@ Check `~/.cache/claude-pulse/update_notification` — if it exists, the update w
 - Show: "Updated to v{version}!"
 
 Check `~/.cache/claude-pulse/update_available` — notify mode:
-- Show: "v{version} available. Run /update-pulse again to apply."
+- Show: "v{version} available, not installed yet. Run /update-pulse again to apply." In notify mode nothing is installed before that.
 
 If neither file exists:
 - Show: "Already up to date (v{current_version})"
+
+If an update was applied, read the version again as in step 1 and show it. Then tell the user what is left to do:
+- **macOS:** "Open a new Claude Code session." From v3.8.1 on, the updater also restarts the alert daemon at once. If `~/.local/state/claude-pulse/daemon_restart_requested` still exists, the old daemon may still run until that new session.
+- **Linux:** "Open a new Claude Code session, and restart the alert daemon by hand if you use Red Alert."
+- **Windows:** the updater does not include the Windows script. Copy the new `claude-pulse.ps1` by hand, as described in the README.
 
 ### 5. Offer the redraw timer
 

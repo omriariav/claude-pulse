@@ -215,7 +215,13 @@ After adding your API key (for fallback), restart your terminal or run `source ~
 
 **Keep using the official Home Front Command app and sirens.** This status line is a helper. Its daemon stops after you close all Claude Code sessions.
 
-After the automatic update on macOS, **start a new Claude Code session**. The old daemon can keep running until then. On Linux, restart the daemon manually. The Windows script is not updated automatically: copy the new `claude-pulse.ps1` by hand. Check for 🟢 when no alert banner is showing.
+**To update:** run `/update-pulse` until it says the new version, then open a new Claude Code session. In `notify` mode nothing is installed until you run `/update-pulse`.
+
+- **macOS:** from v3.8.1 on, the updater also restarts the alert daemon, so later updates take effect at once. The update *to* v3.8.1 is still done by the old updater and needs the new session. If a restart fails, the next session tries again.
+- **Linux:** restart the daemon by hand.
+- **Windows:** the script is not updated automatically. Copy the new `claude-pulse.ps1` by hand.
+
+Then check for 🟢 when no alert banner is showing.
 
 **The status line needs a redraw timer.** Claude Code redraws it only on activity, unless `statusLine` in `~/.claude/settings.json` has a `refreshInterval`. Without it, a quiet window can keep an old sign, also a green one, and miss a new alert until the next activity. New installs set it to 3 seconds. An update never changes your settings: run `/update-pulse` and say yes, or add the line yourself:
 
@@ -234,16 +240,19 @@ After the automatic update on macOS, **start a new Claude Code session**. The ol
 | 🟡 Alerts feed stale | The last good read is missing or at least 30 seconds old. A cached warning may still be visible. |
 | 🟡 Alerts daemon outdated or a daemon version with a restart hint | The installed and running versions differ. Start a new session on macOS or restart the daemon manually on Linux. |
 | 🟡 Alerts can be old: run /update-pulse | Your status line has no redraw timer. This replaces green until you add one. It stays hidden if a project or managed settings file has its own `statusLine`. `CLAUDE_PULSE_HIDE_REFRESH_HINT=1` turns it off. |
+| 🟡 Alerts: no known city matches "…" | A name in `RED_ALERT_CITIES` matches no city in the official list, so it never shows an alert. Correct the name. This replaces green, also when the other names are fine. A name that is not in English letters is shown by its place in your filter. There is no hint without a readable `~/.claude/districts_eng.json`, and none in the Windows script. |
 | 🔕 | The daemon is stopped. |
 | TEST alerts | Offline test mode uses simulated alerts. |
 
-**Red and yellow warnings.** Red is a threat, or an instruction to enter or stay in a protected space. Anything unclear is red too. Yellow “Move near a protected space” also means **act now**: go close to one and be ready to enter. Yellow “Pre-alert — be prepared” means that alerts are expected soon. Red replaces the yellow instruction for the same city, and the yellow one comes back if it lasts longer.
+**Red and yellow warnings.** Red is a threat, or an instruction to enter or stay in a protected space. Anything unclear is red too. Yellow “Move near a protected space” also means **act now**: go close to one and be ready to enter. Yellow “Pre-alert — be prepared” means that alerts are expected soon. A real threat, or an order to be inside, replaces the yellow instruction for the same city, and the yellow one comes back if it lasts longer. A drill or an unknown red message stands beside it.
+
+**Sounds (macOS and Linux).** Missiles, hostile aircraft, infiltration and a general message that orders you to enter a protected space or a building now play the urgent sound. “Move near”, “stay” and early warnings play the soft one.
 
 **English only.** The status line shows fixed English text for each official title, and English city names. Text it does not know becomes “Home Front Command alert, check the app”. A city without an English name becomes “1 area, check the app”. The original Hebrew is in the official app and in the daemon log. City filters still work in both languages.
 
 Compact layouts may show just the green or muted icon. If the feed stays stale, check the daemon log in `~/.local/state/claude-pulse/red_alert_daemon.log`.
 
-Live category 13 means **infiltration**. No category number stands for “all clear”. A known ending title is not shown as a new warning, and it does not remove an earlier one: each warning stays until its own display time runs out. Separate warnings can appear together, each with its own cities and display time. Advance warnings say “be prepared”. For instructions already in force, follow the official app.
+Live category 13 means **infiltration**. None of the category numbers means “all clear”. A known ending title is not shown as a new warning, and it does not remove an earlier one: each warning stays until its own display time runs out. Separate warnings can appear together, each with its own cities and display time. Advance warnings say “be prepared”. For instructions already in force, follow the official app.
 
 #### Setup
 
@@ -285,7 +294,7 @@ You can also configure directly in `~/.claude/settings.json`:
 }
 ```
 
-Supports English city names, Hebrew names, zone-specific names (e.g., `Tel Aviv - City Center`), and fuzzy substring matching. Spell English names as in the official list, `~/.claude/districts_eng.json`: for example `Metulla`, not `Metula`. Common spellings of larger cities, such as `Beersheba`, work too. Any other name matches nothing.
+Supports English city names, Hebrew names, zone-specific names (e.g., `Tel Aviv - City Center`), and fuzzy substring matching. Spell English names as in the official list, `~/.claude/districts_eng.json`: for example `Metulla`, not `Metula`. Common spellings of larger cities, such as `Beersheba`, work too. Any other name matches nothing, and the status line shows a yellow hint.
 
 An advance notice (“Pre-alert — be prepared”) is shown to every user, whatever the city filter. Only while another warning is active does it follow the filter too.
 
