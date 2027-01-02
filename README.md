@@ -266,7 +266,7 @@ You can also configure directly in `~/.claude/settings.json`:
 }
 ```
 
-Supports English city names, Hebrew names, zone-specific names (e.g., `Tel Aviv - City Center`), and fuzzy substring matching.
+Supports English city names, Hebrew names, zone-specific names (e.g., `Tel Aviv - City Center`), and fuzzy substring matching. Spell English names as in the official list, `~/.claude/districts_eng.json`: for example `Metulla`, not `Metula`. Common spellings of larger cities, such as `Beersheba`, work too. Any other name matches nothing.
 
 An advance notice (“Pre-alert — be prepared”) is shown to every user, whatever the city filter. Only while another warning is active does it follow the filter too.
 
