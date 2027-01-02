@@ -4,6 +4,8 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $scriptPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'claude-pulse.ps1'
 $engine = (Get-Process -Id $PID).Path
 $watch = [char]0x23F1
+# Keep this test script ASCII for Windows PowerShell. Read the actual Hebrew fixture.
+$hebrewTitle = (Get-Content (Join-Path $PSScriptRoot 'cat10-titles.json') -Raw -Encoding UTF8 | ConvertFrom-Json).flash[0]
 
 function Test-StatusLine {
     param($Density, $Fields, [string[]]$Want, [string[]]$Absent, $Hide = '', $Width = 120)
@@ -55,6 +57,10 @@ function Test-StatusLine {
         $envs['RED_ALERT_STATE_DIR'] = $root
         $row = @{ cat = $Fields.Substring(6); title = 'Original title'; cities = @('Fixture')
                   cleared_unix = $now - 25; last_seen_unix = $now - 25; display_until_unix = 0 }
+        if ($row.cat -eq 'hebrew') {
+            $row.cat = '10'
+            $row.title = $hebrewTitle
+        }
         if ($row.cat -eq 'outage') {
             $row.cat = '13'
             Set-Content (Join-Path $root 'red_alert_daemon.pid') "$PID" -Encoding ascii
@@ -74,7 +80,8 @@ function Test-StatusLine {
             $row.concurrent = @(@{cat = '1'; cities = @('Second'); display_until_unix = $now + 60})
         }
         if ($row.cat -eq '999') { $row.cities = @() }
-        $row | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $root 'red_alert_state.json') -Encoding ascii
+        # Match the daemon's BOM-less UTF-8 state even in Windows PowerShell 5.1.
+        [IO.File]::WriteAllText((Join-Path $root 'red_alert_state.json'), ($row | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
     }
     if ($Fields -like 'feed-*') {
         $envs['RED_ALERT_MODE'] = 'all'
@@ -131,6 +138,7 @@ try {
         if ($cat -eq '14') { $absent += 'PRE-ALERT' }
         Test-StatusLine 'heavy' "alert-$cat" @($labels[$cat], 'Original title') $absent
     }
+    Test-StatusLine 'minimal' 'alert-hebrew' @($hebrewTitle) @('PRE-ALERT','ALL CLEAR')
     Test-StatusLine 'heavy' 'alert-nested' @('Fixture notice') @('MISSILES','daemon ON','PRE-ALERT')
     Test-StatusLine 'heavy' 'alert-startup' @('Transcript not found','INFILTRATION') @('ALL CLEAR')
     Test-StatusLine 'heavy' 'alert-infiltration' @('INFILTRATION','MISSILES','Second') @('ALL CLEAR')

@@ -678,7 +678,7 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
 
     if (Test-Path $state_file) {
         try {
-            $alert_data = Get-Content $state_file -Raw -ErrorAction Stop | ConvertFrom-Json
+            $alert_data = Get-Content $state_file -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
         } catch {
             $alert_data = $null
         }
