@@ -187,8 +187,9 @@ unset RED_ALERT_MODE
 export RED_ALERT_CITIES="Tel Aviv"
 requests=""
 play_sound() { requested="$1"; requests+="$1 "; }
-now=$(date +%s)
+# Each state gets a fresh time: a slow machine must not age it past its limit.
 for density in minimal regular heavy taboola; do
+    now=$(date +%s)
     rm -f "$STATE_FILE"
     handle_alert near 10 "$near" "[\"$yarkon\",\"Haifa\"]" "$now"
     output=$(run_pulse "" "$density")
@@ -200,6 +201,7 @@ for density in minimal regular heavy taboola; do
     for order in missile-first near-first; do
         rm -f "$STATE_FILE"
         requests=""
+        now=$(date +%s)
         [[ "$order" == near-first ]] && handle_alert near 10 "$near" "[\"$yarkon\"]" "$now"
         handle_alert missile 1 "Missile warning" "[\"$yarkon\"]" "$now"
         [[ "$order" == missile-first ]] && handle_alert near 10 "$near" "[\"$yarkon\"]" "$now"
@@ -219,6 +221,7 @@ done
 export RED_ALERT_MODE=all
 for order in missile-first near-first; do
     rm -f "$STATE_FILE"
+    now=$(date +%s)
     [[ "$order" == near-first ]] && handle_alert near 10 "$near" "[\"$yarkon\",\"Haifa\"]" "$now"
     handle_alert missile 1 "" "[\"$yarkon\"]" "$now"
     [[ "$order" == missile-first ]] && handle_alert near 10 "$near" "[\"$yarkon\",\"Haifa\"]" "$now"
@@ -227,6 +230,7 @@ done
 # What replaces the yellow line for the same city, and what stands beside it.
 while IFS='|' read -r cat title want; do
     rm -f "$STATE_FILE"
+    now=$(date +%s)
     handle_alert near 10 "$near" '["Haifa"]' "$now"
     handle_alert other "$cat" "$title" '["Haifa"]' "$now"
     output=$(run_pulse)
@@ -250,6 +254,7 @@ CASES
 # Anything that is not exactly the instruction stays red.
 while IFS='|' read -r colour cat title; do
     rm -f "$STATE_FILE"
+    now=$(date +%s)
     handle_alert exact "$cat" "$title" '["Haifa"]' "$now"
     output=$(run_pulse)
     got=red
@@ -276,9 +281,14 @@ EXACT
 # State saved by 3.8.0 (cat 10) and 3.7.x (cat 14, as main or nested).
 unset RED_ALERT_MODE
 export RED_ALERT_CITIES=Haifa
-seen="\"title\":\"$near\",\"cities\":[\"Haifa\"],\"last_seen_unix\":$((now-100)),\"first_seen_unix\":$((now-100))"
-active="$seen,\"display_until_unix\":$((now+120))"
+# Seen 90 seconds ago is the middle of "1m ago".
+stored_times() {
+    now=$(date +%s)
+    seen="\"title\":\"$near\",\"cities\":[\"Haifa\"],\"last_seen_unix\":$((now-90)),\"first_seen_unix\":$((now-90))"
+    active="$seen,\"display_until_unix\":$((now+120))"
+}
 for density in minimal regular heavy taboola; do
+    stored_times
     for state in "{\"cat\":\"10\",$active}" "{\"cat\":\"14\",$active}" \
         "{\"cat\":\"1\",\"cities\":[\"Haifa\"],\"first_seen_unix\":$((now-200)),\"display_until_unix\":$((now-1)),\"pre_alert\":{\"cat\":\"14\",$active}}"; do
         printf '%s' "$state" > "$STATE_FILE"
@@ -292,6 +302,7 @@ for density in minimal regular heavy taboola; do
     assert_contains "$output" "${red_on}🚀 MISSILES" "$density missile wins over a nested move near"
     assert_not_contains "$output" "$yellow_on" "$density nested move near is replaced"
     for cat in 10 14; do
+        stored_times
         printf '%s' "{\"cat\":\"$cat\",$seen,\"display_until_unix\":$((now-1))}" > "$STATE_FILE"
         output=$(run_pulse "" "$density")
         assert_contains "$output" "🟡 Recent: ⚠️ $near_en · Haifa · 1m ago" "$density recent move near is yellow"
