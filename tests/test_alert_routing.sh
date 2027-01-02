@@ -1,0 +1,88 @@
+#!/bin/bash
+# Compare rendering and sound selection against the live matrix IDs, not history IDs.
+source "$(dirname "$0")/helpers.sh"
+setup
+export HOME="$TEST_TMPDIR" RED_ALERT_MODE=all RED_ALERT_SOUND=off
+setup_mock_daemon
+STATE_FILE="$RED_ALERT_STATE_FILE"
+export LOG_FILE="$TEST_TMPDIR/daemon.log"
+export DISTRICTS_FILE="$TEST_TMPDIR/missing"
+export SOUND_DIR="$TEST_TMPDIR"
+
+for func in log write_state is_resolution_title handle_alert build_state translate_cities cities_match_filter; do
+    eval "$(sed -n "/^${func}()/,/^}/p" "$SCRIPT_DIR/red-alert-daemon.sh")"
+done
+# No audio subprocess. Record the requested sound class before cooldown.
+play_sound() { requested="$1"; }
+
+# Source: https://www.oref.org.il/alerts/alertCategories.json (matrix_id).
+while IFS='|' read -r cat label sound; do
+    rm -f "$STATE_FILE"
+    requested=none
+    handle_alert "fixture-$cat" "$cat" "Fixture title" '["Test City"]' "$(date +%s)"
+    output=$(run_pulse)
+    assert_contains "$output" "$label" "live $cat label"
+    assert_contains "$output" "Fixture title" "live $cat title"
+    assert_equals "$requested" "$sound" "live $cat sound"
+    assert_not_contains "$output" "🟢" "live $cat never green"
+done <<'CASES'
+1|MISSILES|missile
+2|ALERT|missile
+3|EARTHQUAKE|none
+4|RADIOLOGICAL|none
+5|TSUNAMI|none
+6|UAV|missile
+7|HAZARDOUS MATERIALS|none
+8|ALERT|none
+10|Pre-alert|pre_alert
+13|INFILTRATION|missile
+14|Pre-alert|pre_alert
+101|DRILL|none
+102|DRILL|none
+103|DRILL|none
+104|DRILL|none
+105|DRILL|none
+106|DRILL|none
+107|DRILL|none
+110|DRILL|none
+113|DRILL|none
+999|ALERT|none
+CASES
+
+rm -f "$STATE_FILE"
+requested=none
+while IFS= read -r title; do
+    handle_alert ended 10 "$title" '["Test City"]' "$(date +%s)"
+done < <(jq -r '(.update - .flash)[]' "$SCRIPT_DIR/tests/cat10-titles.json")
+assert_equals "$requested" none "stand-down messages never request audio"
+assert_equals "$(test -f "$STATE_FILE" && echo written || echo absent)" absent "no stand-down banner"
+
+handle_alert enter 10 "היכנסו מייד למרחב המוגן" '["Test City"]' "$(date +%s)"
+assert_contains "$(run_pulse)" "היכנסו מייד" "urgent title stays visible"
+assert_equals "$requested" pre_alert "urgent message keeps its sound"
+rm -f "$STATE_FILE"
+handle_alert missile 1 "Missile warning" '["Haifa"]' "$(date +%s)"
+requested=none
+handle_alert infiltration 13 "חדירת מחבלים - היכנסו מייד למרחב המוגן" '["Tel Aviv"]' "$(date +%s)"
+assert_equals "$requested" missile "infiltration requests the urgent sound"
+assert_equals "$(jq -r '.cat' "$STATE_FILE")" infiltration "legacy clients cannot read 13 as clear"
+assert_equals "$(jq -r '.live_cat' "$STATE_FILE")" 13 "original matrix ID preserved"
+output=$(run_pulse)
+assert_contains "$output" "INFILTRATION" "infiltration visible"
+assert_contains "$output" "MISSILES" "overlapping missile still visible"
+assert_contains "$output" "חדירת מחבלים" "October warning title"
+unset RED_ALERT_MODE
+export RED_ALERT_CITIES=Haifa
+output=$(run_pulse)
+assert_contains "$output" "MISSILES" "original city still warned"
+assert_not_contains "$output" "INFILTRATION" "other city filtered"
+handle_alert missile 1 "Missile warning" '["Haifa"]' "$(date +%s)"
+export RED_ALERT_CITIES="Tel Aviv"
+assert_contains "$(run_pulse)" "INFILTRATION" "infiltration survives a new missile poll"
+handle_alert unknown 999 "Unknown warning" '[]' "$(date +%s)"
+output=$(run_pulse)
+assert_contains "$output" "Unknown warning" "unknown without cities stays visible"
+assert_not_contains "$output" "🟢" "unknown without cities never green"
+
+cleanup
+report

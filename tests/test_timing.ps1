@@ -50,6 +50,17 @@ function Test-StatusLine {
         'CLAUDE_PULSE_HIDE_DURATION','CLAUDE_PULSE_DEBUG_RATE_LIMITS','CLAUDE_PULSE_DEBUG_RATE_LIMITS_FILE') {
         $envs.Remove($key)
     }
+    if ($Fields -like 'alert-*') {
+        $envs['RED_ALERT_MODE'] = 'all'
+        $envs['RED_ALERT_STATE_DIR'] = $root
+        $row = @{ cat = $Fields.Substring(6); title = 'Original title'; cities = @('Fixture')
+                  cleared_unix = $now - 25; last_seen_unix = $now - 25; display_until_unix = 0 }
+        if ($row.cat -eq 'infiltration') {
+            $row.concurrent = @(@{cat = '1'; cities = @('Second'); display_until_unix = $now + 60})
+        }
+        if ($row.cat -eq '999') { $row.cities = @() }
+        $row | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $root 'red_alert_state.json') -Encoding ascii
+    }
     if ($Fields -like 'feed-*') {
         $envs['RED_ALERT_MODE'] = 'all'
         $envs['RED_ALERT_STATE_DIR'] = $root
@@ -93,9 +104,21 @@ function Test-StatusLine {
 
 try {
     [void][IO.Directory]::CreateDirectory((Join-Path $root 'fixture'))
+    $labels = @{
+        '1' = 'MISSILES'; '2' = 'ALERT'; '3' = 'EARTHQUAKE'; '4' = 'RADIOLOGICAL'
+        '5' = 'TSUNAMI'; '6' = 'UAV'; '7' = 'HAZARDOUS MATERIALS'; '8' = 'ALERT'
+        '10' = 'ALERT'; '14' = 'PRE-ALERT'; '999' = 'ALERT'
+    }
+    foreach ($drill in (101..107) + @(110,113)) { $labels["$drill"] = 'DRILL' }
+    foreach ($cat in $labels.Keys) {
+        Test-StatusLine 'heavy' "alert-$cat" @($labels[$cat], 'Original title') @('ALL CLEAR')
+    }
+    Test-StatusLine 'heavy' 'alert-infiltration' @('INFILTRATION','MISSILES','Second') @('ALL CLEAR')
     $five = '5h:82% (1h20m)'
     $seven = '7d:50% (2d4h)'
     foreach ($density in 'minimal','regular','heavy','taboola') {
+        Test-StatusLine $density 'alert-13' @('INFILTRATION') @('ALL CLEAR')
+        Remove-Item (Join-Path $root 'red_alert_state.json')
         Test-StatusLine $density 'feed-stale' @('Alerts feed stale') @('daemon ON')
         Test-StatusLine $density 'feed-ok' @([char]::ConvertFromUtf32(0x1F7E2)) @('feed stale')
         $compact = $density -in @('minimal','taboola')

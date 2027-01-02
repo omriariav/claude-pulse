@@ -102,21 +102,32 @@ assert_contains "$output" "5 cities" "many cities: shows count"
 # test_alert_categories: each category shows correct icon
 for pair in \
     "1:🚀:MISSILES" \
-    "2:✈️:AIRCRAFT" \
+    "2:⚠️:ALERT" \
     "3:🌍:EARTHQUAKE" \
-    "4:🌊:TSUNAMI" \
-    "7:🔫:INFILTRATION" \
-    "13:✅:All clear" \
+    "4:☢️:RADIOLOGICAL" \
+    "5:🌊:TSUNAMI" \
+    "6:✈️:UAV" \
+    "7:⚠️:HAZARDOUS MATERIALS" \
+    "8:⚠️:ALERT" \
+    "10:⚠️:ALERT" \
+    "13:🔫:INFILTRATION" \
     "14:⚠️:Pre-alert" \
-    "101:🔔:DRILL"; do
+    "101:🔔:DRILL" \
+    "102:🔔:DRILL" \
+    "103:🔔:DRILL" \
+    "104:🔔:DRILL" \
+    "105:🔔:DRILL" \
+    "106:🔔:DRILL" \
+    "107:🔔:DRILL" \
+    "110:🔔:DRILL" \
+    "113:🔔:DRILL"; do
     cat_val="${pair%%:*}"
     rest="${pair#*:}"
     icon="${rest%%:*}"
     label="${rest##*:}"
     export RED_ALERT_MODE="all"
     if [[ "$cat_val" == "13" ]]; then
-        # All clear has 15s window
-        setup_mock_state "$cat_val" '[]' "הקלה"
+        setup_mock_state "$cat_val" '["תל אביב"]' "חדירת מחבלים - היכנסו מייד למרחב המוגן"
     elif [[ "$cat_val" == "14" ]]; then
         # Pre-alert
         setup_mock_state "$cat_val" '[]' "התרעה מוקדמת"
@@ -124,6 +135,7 @@ for pair in \
         setup_mock_state "$cat_val" '["תל אביב"]'
     fi
     output=$(run_pulse)
+    assert_contains "$output" "$icon" "category $cat_val: icon"
     assert_contains "$output" "$label" "category $cat_val: shows $label"
 done
 
@@ -153,12 +165,21 @@ EOF
 output=$(run_pulse)
 assert_contains "$output" "Pre-alert" "priority matrix: pre-alert shown when main no city match"
 
-# test_global_cat13: all-clear shows without city filter
-export RED_ALERT_CITIES="Tel Aviv"
-unset RED_ALERT_MODE
-setup_mock_state "13" '[]' "הקלה"
+# Old daemons marked 13 as cleared and set its display deadline to zero.
+now=$(date +%s)
+cat > "$RED_ALERT_STATE_FILE" <<EOF
+{"cat":"13","title":"חדירת מחבלים - היכנסו מייד למרחב המוגן","cities":["תל אביב"],"last_seen_unix":$((now-25)),"cleared_unix":$((now-25)),"display_until_unix":0}
+EOF
+for density in minimal regular heavy taboola; do
+    output=$(echo '{"cwd":"/test","context_window":{"total_input_tokens":5000}}' | CLAUDE_PULSE_DENSITY="$density" "$SCRIPT_DIR/claude-pulse")
+    assert_contains "$output" "INFILTRATION" "$density: legacy 13"
+    assert_contains "$output" "[41;97m" "$density: urgent background"
+    assert_not_contains "$output" "All clear" "$density: never clear"
+done
 output=$(run_pulse)
-assert_contains "$output" "All clear" "global cat: all-clear shows without city filter"
+assert_contains "$output" "חדירת מחבלים" "heavy: includes original title"
+setup_mock_state "13" '["חיפה"]'
+assert_not_contains "$(run_pulse)" "INFILTRATION" "13 respects the city filter"
 
 cleanup
 report

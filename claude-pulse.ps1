@@ -682,102 +682,106 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
         } catch {
             $alert_data = $null
         }
-        if ($alert_data) {
-            $alert_cat = $alert_data.cat
-            $alert_last_seen = [int]$alert_data.last_seen_unix
-        $now = [int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $alerts = @($alert_data) + @($alert_data.concurrent)
+        foreach ($alert_data in $alerts) {
+            if (-not $alert_data) { continue }
+            $alert_cat = [string]$alert_data.cat
+            $alert_last_seen = [long]$alert_data.last_seen_unix
 
-        # Determine if alert is active (within persistence windows)
-        $alert_active = $false
-        if ($alert_cat -and $alert_cat -ne "" -and $alert_cat -ne "null") {
-            $age = $now - $alert_last_seen
-            switch ($alert_cat) {
-                "13" { if ($age -le 15) { $alert_active = $true } }    # All clear: 15s
-                "14" { if ($age -le 1200) { $alert_active = $true } }  # Pre-alert: 20 min
-                default { if ($age -le 60) { $alert_active = $true } } # Active: 60s
-            }
-        }
-
-        if ($alert_active) {
-            # Get alert icon and label
-            switch ($alert_cat) {
-                "1"   { $alert_icon = "🚀"; $alert_label = "MISSILES" }
-                "2"   { $alert_icon = "✈️";  $alert_label = "AIRCRAFT" }
-                "3"   { $alert_icon = "🌍"; $alert_label = "EARTHQUAKE" }
-                "4"   { $alert_icon = "🌊"; $alert_label = "TSUNAMI" }
-                "5"   { $alert_icon = "☢️";  $alert_label = "RADIOLOGICAL" }
-                "6"   { $alert_icon = "✈️";  $alert_label = "UAV" }
-                "7"   { $alert_icon = "🔫"; $alert_label = "INFILTRATION" }
-                "13"  { $alert_icon = "✅"; $alert_label = "ALL CLEAR" }
-                "14"  { $alert_icon = "⚠️";  $alert_label = "PRE-ALERT" }
-                { $_ -match '^10[1-7]$' } { $alert_icon = "🔔"; $alert_label = "DRILL" }
-                default {
-                    $alert_icon = "⚠️"
-                    $alert_label = if ($alert_data.title) { $alert_data.title -replace '\p{Cc}', ' ' } else { "ALERT" }
-                }
-            }
-
-            # City name mapping (English → Hebrew)
-            $city_map = @{
-                "tel aviv" = "תל אביב"; "ramat gan" = "רמת גן"; "jerusalem" = "ירושלים"
-                "haifa" = "חיפה"; "beer sheva" = "באר שבע"; "beersheba" = "באר שבע"
-                "beersheva" = "באר שבע"; "ashdod" = "אשדוד"; "ashkelon" = "אשקלון"
-                "netanya" = "נתניה"; "herzliya" = "הרצליה"; "petah tikva" = "פתח תקווה"
-                "rishon lezion" = "ראשון לציון"; "holon" = "חולון"; "bat yam" = "בת ים"
-                "bnei brak" = "בני ברק"; "rehovot" = "רחובות"; "kfar saba" = "כפר סבא"
-                "ra'anana" = "רעננה"; "raanana" = "רעננה"; "modiin" = "מודיעין"
-                "eilat" = "אילת"; "nazareth" = "נצרת"; "acre" = "עכו"; "akko" = "עכו"
-                "tiberias" = "טבריה"; "sderot" = "שדרות"; "kiryat shmona" = "קריית שמונה"
-                "nahariya" = "נהריה"; "lod" = "לוד"; "ramla" = "רמלה"
-                "givatayim" = "גבעתיים"; "hod hasharon" = "הוד השרון"
-            }
-
-            # Prefer English city names, fall back to Hebrew
-            if ($alert_data.cities_en -and $alert_data.cities_en.Count -gt 0) {
-                $all_cities = @($alert_data.cities_en)
-            } else {
-                $all_cities = @($alert_data.cities)
-            }
-
-            # City filtering (unless mode=all)
-            if ($env:RED_ALERT_MODE -eq "all" -or -not $env:RED_ALERT_CITIES) {
-                $filtered_cities = $all_cities
-            } else {
-                $filters = $env:RED_ALERT_CITIES -split ',' | ForEach-Object { $_.Trim().ToLower() }
-                $filtered_cities = @()
-                foreach ($city in $all_cities) {
-                    if (-not $city) { continue }
-                    foreach ($filter in $filters) {
-                        $hebrew = $city_map[$filter]
-                        if ($hebrew -and $city -match [regex]::Escape($hebrew)) {
-                            $filtered_cities += $city; break
-                        }
-                        if ($city.ToLower() -match [regex]::Escape($filter)) {
-                            $filtered_cities += $city; break
-                        }
-                    }
-                }
-            }
-
-            # Build alert display
-            $red_bg = "${esc}[41;97m"
-            if ($filtered_cities.Count -gt 0 -or $alert_cat -eq "13" -or $alert_cat -eq "14") {
-                if ($filtered_cities.Count -le 3) {
-                    $city_display = $filtered_cities -join " · "
-                    if ($city_display) {
-                        $alert_segment = "`n${red_bg} ${alert_icon} ${alert_label} · ${city_display} ${reset}"
-                    } else {
-                        $alert_segment = "`n${red_bg} ${alert_icon} ${alert_label} ${reset}"
-                    }
+            # Determine if alert is active (within persistence windows)
+            $alert_active = $false
+            if ($alert_cat -and $alert_cat -ne "" -and $alert_cat -ne "null") {
+                $age = $now - $alert_last_seen
+                if ($alert_data.display_until_unix -gt 0) {
+                    $alert_active = $now -le $alert_data.display_until_unix
+                } elseif ($alert_cat -eq "14") {
+                    $alert_active = $age -le 1200
                 } else {
-                    $cycle_index = [math]::Floor($now / 2) % $filtered_cities.Count
-                    $cycling_city = $filtered_cities[$cycle_index]
-                    $count = $filtered_cities.Count
-                    $alert_segment = "`n${red_bg} ${alert_icon} ${alert_label} · ${count} cities · ${cycling_city} ${reset}"
+                    $alert_active = $age -le 60
                 }
             }
-        }
-        } # end if ($alert_data)
+
+            if ($alert_active) {
+                # Get alert icon and label
+                switch ($alert_cat) {
+                    "1"   { $alert_icon = "🚀"; $alert_label = "MISSILES" }
+                    "3"   { $alert_icon = "🌍"; $alert_label = "EARTHQUAKE" }
+                    "4"   { $alert_icon = "☢️"; $alert_label = "RADIOLOGICAL" }
+                    "5"   { $alert_icon = "🌊"; $alert_label = "TSUNAMI" }
+                    "6"   { $alert_icon = "✈️";  $alert_label = "UAV" }
+                    "7"   { $alert_icon = "⚠️"; $alert_label = "HAZARDOUS MATERIALS" }
+                    { $_ -in '13','infiltration' } { $alert_icon = "🔫"; $alert_label = "INFILTRATION" }
+                    "14"  { $alert_icon = "⚠️"; $alert_label = "PRE-ALERT" }
+                    { $_ -match '^(10[1-7]|110|113)$' } { $alert_icon = "🔔"; $alert_label = "DRILL" }
+                    default { $alert_icon = "⚠️"; $alert_label = "ALERT" }
+                }
+                if ($alert_data.title -and ($alert_label -in 'ALERT','PRE-ALERT' -or $env:CLAUDE_PULSE_DENSITY -notin 'minimal','taboola')) {
+                    $alert_label += " · " + ($alert_data.title -replace '\p{Cc}', ' ')
+                }
+
+                # City name mapping (English → Hebrew)
+                $city_map = @{
+                    "tel aviv" = "תל אביב"; "ramat gan" = "רמת גן"; "jerusalem" = "ירושלים"
+                    "haifa" = "חיפה"; "beer sheva" = "באר שבע"; "beersheba" = "באר שבע"
+                    "beersheva" = "באר שבע"; "ashdod" = "אשדוד"; "ashkelon" = "אשקלון"
+                    "netanya" = "נתניה"; "herzliya" = "הרצליה"; "petah tikva" = "פתח תקווה"
+                    "rishon lezion" = "ראשון לציון"; "holon" = "חולון"; "bat yam" = "בת ים"
+                    "bnei brak" = "בני ברק"; "rehovot" = "רחובות"; "kfar saba" = "כפר סבא"
+                    "ra'anana" = "רעננה"; "raanana" = "רעננה"; "modiin" = "מודיעין"
+                    "eilat" = "אילת"; "nazareth" = "נצרת"; "acre" = "עכו"; "akko" = "עכו"
+                    "tiberias" = "טבריה"; "sderot" = "שדרות"; "kiryat shmona" = "קריית שמונה"
+                    "nahariya" = "נהריה"; "lod" = "לוד"; "ramla" = "רמלה"
+                    "givatayim" = "גבעתיים"; "hod hasharon" = "הוד השרון"
+                }
+
+                # Prefer English city names, fall back to Hebrew
+                if ($alert_data.cities_en -and $alert_data.cities_en.Count -gt 0) {
+                    $all_cities = @($alert_data.cities_en)
+                } else {
+                    $all_cities = @($alert_data.cities)
+                }
+
+                # City filtering (unless mode=all)
+                if ($env:RED_ALERT_MODE -eq "all" -or -not $env:RED_ALERT_CITIES) {
+                    $filtered_cities = $all_cities
+                } else {
+                    $filters = $env:RED_ALERT_CITIES -split ',' | ForEach-Object { $_.Trim().ToLower() }
+                    $filtered_cities = @()
+                    foreach ($city in $all_cities) {
+                        if (-not $city) { continue }
+                        foreach ($filter in $filters) {
+                            $hebrew = $city_map[$filter]
+                            if ($hebrew -and $city -match [regex]::Escape($hebrew)) {
+                                $filtered_cities += $city; break
+                            }
+                            if ($city.ToLower() -match [regex]::Escape($filter)) {
+                                $filtered_cities += $city; break
+                            }
+                        }
+                    }
+                }
+
+                # Build alert display
+                $red_bg = "${esc}[41;97m"
+                if ($filtered_cities.Count -gt 0 -or -not $all_cities -or $alert_cat -eq "14") {
+                    $separator = if ($alert_segment) { " · " } else { "`n" }
+                    if ($filtered_cities.Count -le 3) {
+                        $city_display = $filtered_cities -join " · "
+                        if ($city_display) {
+                            $alert_segment += "$separator${red_bg} ${alert_icon} ${alert_label} · ${city_display} ${reset}"
+                        } else {
+                            $alert_segment += "$separator${red_bg} ${alert_icon} ${alert_label} ${reset}"
+                        }
+                    } else {
+                        $cycle_index = [math]::Floor($now / 2) % $filtered_cities.Count
+                        $cycling_city = $filtered_cities[$cycle_index]
+                        $count = $filtered_cities.Count
+                        $alert_segment += "$separator${red_bg} ${alert_icon} ${alert_label} · ${count} cities · ${cycling_city} ${reset}"
+                    }
+                }
+            }
+        } # end foreach alert
     }
 
     # Match the daemon's PID, timestamp and state, even if the previous
@@ -793,7 +797,6 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
             }
         }
         if ($notice) {
-            if ($alert_cat -eq '13') { $alert_segment = '' }
             $separator = if ($alert_segment) { ' ' } else { "`n" }
             $alert_segment += "$separator${esc}[33m🟡 $notice${reset}"
         } elseif (-not $alert_segment) {
@@ -1004,8 +1007,8 @@ if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
     $segAlert = ""
     if ($alert_segment) {
         $a = $alert_segment -replace "^`n", ""
-        if ($a -match 'daemon ON') { $segAlert = "$tGrn🟢$tRst" }
-        elseif ($a -match 'not running') { $segAlert = "$tDim🔕$tRst" }
+        if ($a -eq "${esc}[32m🟢 Alerts daemon ON${reset}") { $segAlert = "$tGrn🟢$tRst" }
+        elseif ($a -eq "${esc}[90m🔕 Alerts daemon not running${reset}") { $segAlert = "$tDim🔕$tRst" }
         else { $segAlert = $a }
     }
 

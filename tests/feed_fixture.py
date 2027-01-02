@@ -140,7 +140,7 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         poll(200, json.dumps(dict(unknown, title="האירוע הסתיים")).encode())
         assert not state.exists()
         poll(200, json.dumps(dict(unknown, data=[])).encode())
-        assert not state.exists()
+        assert "Warning 100%" in render() and "🟢" not in render()
         poll(200, json.dumps(unknown).encode())
         assert "Warning 100%" in render()
         health.unlink()

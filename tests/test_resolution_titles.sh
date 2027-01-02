@@ -15,6 +15,10 @@ echo "Testing is_resolution_title()..."
 
 # Resolutions — must match (return 0)
 resolution_titles=(
+    "ניתן לצאת מהמרחב המוגן"
+    "סיום שהייה בסמוך למרחב המוגן"
+    "התרעת שווא על רעידת אדמה"
+    "האירוע הסתיים"
     "הוסר החשש לחדירת מחבלים"           # "concern of terrorist infiltration removed" (the original bug)
     "הוסרה ההתרעה"                       # feminine "removed"
     "הוסרו ההתרעות"                      # plural "removed"
@@ -42,6 +46,12 @@ done
 
 # Legitimate pre-alerts — must NOT match (return 1)
 pre_alert_titles=(
+    "האירוע לא הסתיים"
+    "חדירת מחבלים - אין לצאת מהמרחב המוגן"
+    "היכנסו מייד למרחב המוגן"
+    "הוסר החשש אבל היכנסו למרחב המוגן"
+    "לא ניתן לצאת מהמרחב המוגן"
+    "עדכון"
     "בדקות הקרובות צפויות להתקבל התרעות"  # "in the coming minutes expect alerts"
     "ירי רקטות וטילים"                      # "rocket and missile fire"
     "חדירת כלי טיס עוין"                    # "hostile aircraft infiltration"
@@ -59,6 +69,27 @@ for title in "${pre_alert_titles[@]}"; do
         ((FAIL_COUNT++))
     fi
 done
+
+# The official table contains one title in both sets. Ambiguity means warn.
+titles="$TESTS_DIR/cat10-titles.json"
+assert_equals "$(jq '.flash | length' "$titles")" "42" "official flash count"
+assert_equals "$(jq '.update | length' "$titles")" "35" "official update count"
+while IFS= read -r title; do
+    if is_resolution_title "$title"; then
+        echo "FAIL: flash classified as resolution: $title"
+        ((FAIL_COUNT++))
+    else
+        ((PASS_COUNT++))
+    fi
+done < <(jq -r '.flash[]' "$titles")
+while IFS= read -r title; do
+    if is_resolution_title " $title "; then
+        ((PASS_COUNT++))
+    else
+        echo "FAIL: missed unambiguous update: $title"
+        ((FAIL_COUNT++))
+    fi
+done < <(jq -r '(.update - .flash)[]' "$titles")
 
 cleanup
 report
