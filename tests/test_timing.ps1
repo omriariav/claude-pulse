@@ -71,6 +71,10 @@ function Test-StatusLine {
             $row.cat = '14'
             $row.title = "$advanceTitle extra"
         }
+        if ($row.cat -eq 'control') {
+            $row.cat = '1'
+            $row.cities = @("Haifa$([char]27)[2KWest", "Tel$([char]10)Aviv")
+        }
         if ($row.cat -eq 'outage') {
             $row.cat = '13'
             Set-Content (Join-Path $root 'red_alert_daemon.pid') "$PID" -Encoding ascii
@@ -159,6 +163,7 @@ try {
     foreach ($density in 'minimal','regular','heavy','taboola') {
         Test-StatusLine $density 'alert-outage' @('INFILTRATION','Alerts feed stale') @('ALL CLEAR','daemon ON')
         Test-StatusLine $density 'alert-13' @('INFILTRATION') @('ALL CLEAR')
+        Test-StatusLine $density 'alert-control' @("Haifa [2KWest $([char]0xB7) Tel Aviv") @("$([char]27)[2K")
         Remove-Item (Join-Path $root 'red_alert_state.json')
         Test-StatusLine $density 'feed-stale' @('Alerts feed stale') @('daemon ON')
         Test-StatusLine $density 'feed-mock' @('TEST alerts') @('feed','daemon ON')

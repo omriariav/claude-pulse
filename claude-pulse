@@ -897,6 +897,9 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
     _alert_state_file="${RED_ALERT_STATE_FILE:-$_state_dir/red_alert_state.json}"
     if [[ -f "$_alert_state_file" ]]; then
         now=$(date +%s)
+        # Older daemons stored names as received. Clean them like the daemon
+        # does now, so each stays on one line without terminal controls.
+        _clean_city='tostring | gsub("[[:cntrl:]]"; " ") | gsub("^\\s+|\\s+$"; "")'
         # Evaluate overlapping threats independently, including their own cities.
         while IFS= read -r alert_data; do
             previous_segment="$alert_segment"
@@ -930,8 +933,8 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
             pre_state=$(evaluate_alert "$pre_cat" "$pre_display_until" "$pre_first_seen" "$pre_last_seen" "$now")
 
             # Extract cities for main alert (1 jq call)
-            main_cities_en=$(echo "$alert_data" | jq -r '.cities_en[]?' 2>/dev/null)
-            main_cities_he=$(echo "$alert_data" | jq -r '.cities[]?' 2>/dev/null)
+            main_cities_en=$(echo "$alert_data" | jq -r ".cities_en[]? | $_clean_city" 2>/dev/null)
+            main_cities_he=$(echo "$alert_data" | jq -r ".cities[]? | $_clean_city" 2>/dev/null)
 
             # Filter cities for main alert
             main_filtered=$(filter_alert_cities "$main_cities_en" "$main_cities_he")
@@ -939,8 +942,8 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
             # Extract and filter cities for pre_alert (1 jq call, only if needed)
             pre_filtered=""
             if [[ "$pre_state" != "expired" ]] && [[ -n "$_pre_alert_json" ]] && [[ "$_pre_alert_json" != "null" ]]; then
-                pre_cities_en=$(echo "$_pre_alert_json" | jq -r '.cities_en[]?' 2>/dev/null)
-                pre_cities_he=$(echo "$_pre_alert_json" | jq -r '.cities[]?' 2>/dev/null)
+                pre_cities_en=$(echo "$_pre_alert_json" | jq -r ".cities_en[]? | $_clean_city" 2>/dev/null)
+                pre_cities_he=$(echo "$_pre_alert_json" | jq -r ".cities[]? | $_clean_city" 2>/dev/null)
                 pre_filtered=$(filter_alert_cities "$pre_cities_en" "$pre_cities_he")
             fi
 

@@ -748,6 +748,7 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
                 } else {
                     $all_cities = @($alert_data.cities)
                 }
+                $all_cities = @($all_cities -replace '\p{Cc}', ' ')
 
                 # City filtering (unless mode=all)
                 if ($env:RED_ALERT_MODE -eq "all" -or -not $env:RED_ALERT_CITIES) {

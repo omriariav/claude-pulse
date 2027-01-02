@@ -29,6 +29,50 @@ assert_contains "$output" "MISSILES" "active alert shows MISSILES label"
 assert_contains "$output" "תל אביב" "active alert shows Tel Aviv"
 assert_contains "$output" "רמת גן" "active alert shows Ramat Gan"
 
+# Legacy state can contain raw terminal controls in either city list.
+cat > "$RED_ALERT_STATE_FILE" <<EOF
+{"cat":"1","cities_en":["Haifa\u001b[2KWest"],"last_seen_unix":$(date +%s),
+ "concurrent":[{"cat":"6","cities":["חיפה\u001b[2KEast"],"display_until_unix":$(($(date +%s)+120))}]}
+EOF
+for density in minimal regular heavy taboola; do
+    output=$(run_pulse "" "$density")
+    assert_contains "$output" "Haifa [2KWest" "$density cleans English city"
+    assert_contains "$output" "חיפה [2KEast" "$density cleans fallback city"
+    assert_not_contains "$output" $'\033[2K' "$density removes city escape"
+done
+
+# The same for a nested notice, the recent line and a long list. A line break
+# inside one name must not turn it into two cities.
+now=$(date +%s)
+for list in cities cities_en; do
+    for density in minimal regular heavy taboola; do
+        cat > "$RED_ALERT_STATE_FILE" <<EOF
+{"cat":"1","last_seen_unix":0,"pre_alert":{"cat":"14","title":"Fixture notice","$list":["Haifa\u001b[2K\u009b1mWest\nBay"],"display_until_unix":$((now+120))}}
+EOF
+        output=$(run_pulse "" "$density")
+        assert_contains "$output" "Fixture notice · Haifa [2K 1mWest Bay"$'\033' "$density nested $list cleaned"
+        cat > "$RED_ALERT_STATE_FILE" <<EOF
+{"cat":"1","$list":["Haifa\u001b[2KWest\nBay"],"first_seen_unix":$((now-100)),"display_until_unix":$((now-1))}
+EOF
+        output=$(run_pulse "" "$density")
+        assert_contains "$output" "Recent:" "$density recent line shown"
+        assert_contains "$output" " · Haifa [2KWest Bay · 1m ago" "$density recent $list cleaned"
+        cat > "$RED_ALERT_STATE_FILE" <<EOF
+{"cat":"1","$list":["A\n\u001b[2KB","A\n\u001b[2KB","A\n\u001b[2KB","A\n\u001b[2KB"],"display_until_unix":$((now+120))}
+EOF
+        assert_contains "$(run_pulse "" "$density")" "4 cities · A  [2KB" "$density long $list cleaned"
+    done
+done
+cat > "$RED_ALERT_STATE_FILE" <<EOF
+{"cat":"1","cities":["חיפה\nמערב","תל\tאביב"],"cities_en":["Haifa\nWest","Tel\tAviv"],"display_until_unix":$((now+120))}
+EOF
+output=$(RED_ALERT_MODE="" RED_ALERT_CITIES="Tel Aviv" run_pulse)
+assert_contains "$output" "MISSILES" "filter still matches a cleaned name"
+assert_contains "$output" " · Tel Aviv"$'\033' "filter shows only its own city"
+# A list with only blank names is a warning without a place, not one to hide.
+printf '{"cat":"1","cities":["\\n"],"display_until_unix":%s}' "$((now+120))" > "$RED_ALERT_STATE_FILE"
+assert_contains "$(RED_ALERT_MODE="" RED_ALERT_CITIES=Eilat run_pulse)" "MISSILES" "blank name cannot hide an alert"
+
 # test_expired_alert: state older than 60s (no display_until) → shows listening
 export RED_ALERT_MODE="all"
 setup_expired_state "1" '["תל אביב"]'
