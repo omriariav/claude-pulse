@@ -168,12 +168,16 @@ build_state() {
         def same_wave:
             .cat == $cat and (($cat != "10" and $cat != "unknown") or .title == $title)
             and ((.cities | length == 0) == ($cities | length == 0));
+        # Merge each city with its own translation. Two lists sorted apart would
+        # pair a name with another city, and the filter would show the wrong one.
+        def pairs($he; $en): [range($he | length) | {he:$he[.], en:($en[.] // $he[.])}];
         def updated($prior):
+            (pairs($cities; $cities_en) + pairs($prior.cities // []; $prior.cities_en // [])
+             | if $prior then unique_by(.he) else . end) as $merged |
             ([$seen, ($prior.first_seen_unix | select(. > 0))] | min) as $first |
             {alert_id:$id, cat:$cat, title:$title, last_seen_unix:$seen,
              cleared_unix:$cleared, first_seen_unix:$first,
-             cities:(if $prior then ($cities + $prior.cities | unique) else $cities end),
-             cities_en:(if $prior then ($cities_en + $prior.cities_en | unique) else $cities_en end),
+             cities:($merged | map(.he)), cities_en:($merged | map(.en)),
              display_until_unix:([($seen + 60), ($first + 180), ($prior.display_until_unix // 0)] | max)}
             | if $cat == "infiltration" then .live_cat = "13" else . end;
         if $cleared != 0 or $cat == "" then
@@ -240,18 +244,21 @@ translate_cities() {
         echo "$cities_json"
         return
     fi
-    # For each Hebrew city, find the matching English label
+    # Each city is looked up on its own. One without a label keeps its Hebrew
+    # name, so the list stays complete and in the order of the Hebrew one.
+    # A zone that is not listed ("City - Zone") takes the label of its city,
+    # but only when exactly one listed name fits before a " - ".
     jq -c --slurpfile districts "$DISTRICTS_FILE" '
-        [.[] | . as $city |
-            ($districts[0] | map(select(.label_he == $city)) | .[0].label // null) as $exact |
-            if $exact then $exact
-            else
-                ($districts[0] | map(select(.label_he != null and ($city | tostring | contains(.label_he)))) | .[0].label // null) as $partial |
-                if $partial then $partial
-                else $city
-                end
-            end
-        ]
+        (reduce ($districts[0][] | objects) as $d ({};
+            if ($d.label_he | type) == "string" and ($d.label | type) == "string"
+                and $d.label != "" and (has($d.label_he) | not)
+            then .[$d.label_he] = $d.label else . end)) as $label |
+        map(. as $city | if type != "string" then . else
+            $label[$city] // (
+                ($city | split(" - ")) as $part |
+                [range(1; $part | length) | $label[$part[:.] | join(" - ")] // empty] |
+                if length == 1 then .[0] else $city end)
+        end)
     ' <<< "$cities_json" 2>/dev/null || echo "$cities_json"
 }
 

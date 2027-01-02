@@ -8,6 +8,7 @@ $watch = [char]0x23F1
 $flashTitles = (Get-Content (Join-Path $PSScriptRoot 'cat10-titles.json') -Raw -Encoding UTF8 | ConvertFrom-Json).flash
 $hebrewTitle = $flashTitles[0]
 $advanceTitle = $flashTitles[11]
+$hebrewCity = -join [char[]](0x05DE, 0x05D8, 0x05D5, 0x05DC, 0x05D4)
 
 function Test-StatusLine {
     param($Density, $Fields, [string[]]$Want, [string[]]$Absent, $Hide = '', $Width = 120)
@@ -70,6 +71,13 @@ function Test-StatusLine {
         if ($row.cat -eq 'extended') {
             $row.cat = '14'
             $row.title = "$advanceTitle extra"
+        }
+        if ($row.cat -in 'paired','untranslated') {
+            $envs['RED_ALERT_MODE'] = 'normal'
+            $envs['RED_ALERT_CITIES'] = $hebrewCity
+            $row.cities = @('Elsewhere', $hebrewCity)
+            if ($row.cat -eq 'paired') { $row.cities_en = @('Other', 'Metula') }
+            $row.cat = '1'
         }
         if ($row.cat -eq 'control') {
             $row.cat = '1'
@@ -155,6 +163,8 @@ try {
     Test-StatusLine 'minimal' 'alert-hebrew' @($hebrewTitle) @('PRE-ALERT','ALL CLEAR')
     Test-StatusLine 'minimal' 'alert-advance' @("PRE-ALERT $([char]0xB7) $advanceTitle") @('ALL CLEAR')
     Test-StatusLine 'minimal' 'alert-extended' @("ALERT $([char]0xB7) $advanceTitle extra") @('PRE-ALERT','ALL CLEAR')
+    Test-StatusLine 'minimal' 'alert-paired' @("MISSILES $([char]0xB7) Metula") @('Other','Elsewhere')
+    Test-StatusLine 'minimal' 'alert-untranslated' @("MISSILES $([char]0xB7) $hebrewCity") @('Elsewhere')
     Test-StatusLine 'heavy' 'alert-nested' @('Fixture notice') @('MISSILES','daemon ON','PRE-ALERT')
     Test-StatusLine 'heavy' 'alert-startup' @('Transcript not found','INFILTRATION') @('ALL CLEAR')
     Test-StatusLine 'heavy' 'alert-infiltration' @('INFILTRATION','MISSILES','Second') @('ALL CLEAR')

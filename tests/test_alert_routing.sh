@@ -252,5 +252,52 @@ for count in 3 4; do
     check_city Haifa EARTHQUAKE
 done
 
+# One city the districts file does not know must not cost the others their
+# English names: an English filter would then match nothing, with no sound.
+export DISTRICTS_FILE="$TEST_TMPDIR/districts.json"
+cat > "$DISTRICTS_FILE" <<'EOF'
+[null,{"label_he":"מטולה","label":"Metula"},{"label_he":"מטולה","label":"Second"},{"label_he":"תל אביב","label":"Tel Aviv"},
+ {"label_he":"עכו","label":"Acre"},{"label_he":"עכו - רמות ים","label":"Acre - Ramot Yam"},{"label_he":"ריק","label":""},
+ {"label_he":"אילת","label":"Eilat"}]
+EOF
+# An unlisted zone gets its city's label only if exactly one listed name fits.
+assert_equals "$(translate_cities '["מטולה","מקום חדש","מטולה - צפון","עכו - רמות ים - מזרח","כפר מטולה","מטולה הישנה","ריק","עכו"]')" \
+    '["Metula","מקום חדש","Metula","עכו - רמות ים - מזרח","כפר מטולה","מטולה הישנה","ריק","Acre"]' "each city translated on its own"
+for filter in Metula מטולה "מקום חדש"; do
+    for cities in '["מטולה","מקום חדש"]' '["מקום חדש","מטולה"]'; do
+        export RED_ALERT_CITIES="$filter"
+        rm -f "$STATE_FILE"
+        requested=none
+        handle_alert new 1 "Missile warning" "$cities" "$(date +%s)"
+        handle_alert new 1 "Missile warning" "$cities" "$(date +%s)"
+        shown="${filter/מטולה/Metula}"
+        for density in minimal regular heavy taboola; do
+            assert_contains "$(run_pulse "" "$density")" "· $shown"$'\033' "$density banner for $filter in $cities"
+        done
+        assert_equals "$requested" missile "sound for $filter in $cities"
+    done
+done
+# Hebrew and English sort differently. A merge must keep each pair together.
+rm -f "$STATE_FILE"
+now=$(date +%s)
+handle_alert w1 1 "Missile warning" '["אילת","תל אביב - דרום","מטולה"]' "$now"
+handle_alert w2 1 "Missile warning" '["עכו","תל אביב - צפון","מטולה"]' "$((now+2))"
+assert_equals "$(jq -c '[.cities,.cities_en] | transpose | map(join("=")) | sort' "$STATE_FILE")" \
+    '["אילת=Eilat","מטולה=Metula","עכו=Acre","תל אביב - דרום=Tel Aviv","תל אביב - צפון=Tel Aviv"]' "merged names stay paired"
+for pair in אילת:Eilat עכו:Acre מטולה:Metula; do
+    assert_contains "$(RED_ALERT_CITIES="${pair%%:*}" run_pulse)" "· ${pair#*:}"$'\033' "filter ${pair%%:*} shows its own city"
+done
+# Without a usable districts file the alert is shown in Hebrew.
+for content in "" "{broken" "[]" "null" '{"error":"x"}' missing; do
+    printf '%s' "$content" > "$DISTRICTS_FILE"
+    [[ "$content" == missing ]] && rm "$DISTRICTS_FILE"
+    rm -f "$STATE_FILE"
+    requested=none
+    export RED_ALERT_CITIES=מטולה
+    handle_alert new 1 "Missile warning" '["מטולה","מקום חדש"]' "$(date +%s)"
+    assert_contains "$(run_pulse)" "· מטולה"$'\033' "Hebrew banner with districts file: ${content:-empty}"
+    assert_equals "$requested" missile "sound with districts file: ${content:-empty}"
+done
+
 cleanup
 report

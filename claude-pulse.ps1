@@ -756,14 +756,18 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
                 } else {
                     $filters = $env:RED_ALERT_CITIES -split ',' | ForEach-Object { $_.Trim().ToLower() }
                     $filtered_cities = @()
-                    foreach ($city in $all_cities) {
+                    $hebrew_cities = @($alert_data.cities -replace '\p{Cc}', ' ')
+                    for ($i = 0; $i -lt $all_cities.Count; $i++) {
+                        $city = $all_cities[$i]
                         if (-not $city) { continue }
+                        # A filter can name the city in either language.
+                        $names = "$city`n$($hebrew_cities[$i])"
                         foreach ($filter in $filters) {
                             $hebrew = $city_map[$filter]
-                            if ($hebrew -and $city -match [regex]::Escape($hebrew)) {
+                            if ($hebrew -and $names -match [regex]::Escape($hebrew)) {
                                 $filtered_cities += $city; break
                             }
-                            if ($city.ToLower() -match [regex]::Escape($filter)) {
+                            if ($names.ToLower() -match [regex]::Escape($filter)) {
                                 $filtered_cities += $city; break
                             }
                         }
