@@ -122,5 +122,57 @@ done <<'WAVES'
 1|3|MISSILES
 WAVES
 
+# Replay the same state through the actual executable in every layout.
+check_city() {
+    local density output
+    for density in minimal regular heavy taboola; do
+        output=$(RED_ALERT_CITIES="$1" run_pulse "" "$density")
+        assert_contains "$output" "$2" "$density $1 sees $2"
+        assert_contains "$output" "$1" "$density city filter matches $1"
+        assert_not_contains "$output" "🟢" "$density $1 cannot be green"
+    done
+}
+unset RED_ALERT_MODE RED_ALERT_CITIES
+now=$(date +%s)
+flash="היכנסו מייד למרחב המוגן"
+for order in missile-first flash-first; do
+    rm -f "$STATE_FILE"
+    if [[ "$order" == missile-first ]]; then
+        handle_alert m1 1 missiles '["Tel Aviv"]' "$((now-2))"
+        handle_alert k1 10 "$flash" '["Kiryat Shmona"]' "$now"
+    else
+        handle_alert k1 10 "$flash" '["Kiryat Shmona"]' "$((now-2))"
+        handle_alert m1 1 missiles '["Tel Aviv"]' "$now"
+    fi
+    check_city "Tel Aviv" MISSILES
+    check_city "Kiryat Shmona" "$flash"
+done
+rm -f "$STATE_FILE"
+handle_alert m1 1 missiles '["Tel Aviv"]' "$now"
+handle_alert i1 13 infiltration '["Evyatar"]' "$((now+2))"
+handle_alert m2 1 missiles '["Haifa"]' "$((now+4))"
+handle_alert m2 1 missiles '["Haifa"]' "$((now+6))"
+check_city "Tel Aviv" MISSILES
+check_city Evyatar INFILTRATION
+check_city Haifa MISSILES
+
+rm -f "$STATE_FILE"
+handle_alert m1 1 missiles '["Tel Aviv"]' "$now"
+handle_alert u1 6 aircraft '["Metula"]' "$((now+2))"
+check_city "Tel Aviv" MISSILES
+check_city Metula UAV
+handle_alert q1 3 quake '["Haifa"]' "$((now+4))"
+for count in 3 4; do
+    if [[ "$count" == 4 ]]; then
+        handle_alert i1 13 infiltration '["Evyatar"]' "$((now+6))"
+        handle_alert ended 10 "האירוע הסתיים" '["Haifa"]' "$((now+8))"
+        check_city Evyatar INFILTRATION
+    fi
+    assert_equals "$(jq '.concurrent | length + 1' "$STATE_FILE")" "$count" "keep $count different types"
+    check_city "Tel Aviv" MISSILES
+    check_city Metula UAV
+    check_city Haifa EARTHQUAKE
+done
+
 cleanup
 report
