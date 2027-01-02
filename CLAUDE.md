@@ -118,7 +118,7 @@ Shows uncommitted changes (staged + unstaged) via `LC_ALL=C git diff HEAD --shor
 - `red-alert-daemon.sh` polls `https://www.oref.org.il/warningMessages/alert/Alerts.json`. The Bash and PowerShell status lines read local state. Keep their category handling and feed indicators in sync.
 - State lives in `~/.local/state/claude-pulse/` by default. The daemon writes `red_alert_state.json`, `red_alert_daemon.pid`, `daemon_version` and `feed_status`. The last file contains the PID, Unix timestamp and `checking`, `mock` or `ok`. Only a recent `ok` from the running PID permits green.
 - The macOS SessionStart hook processes `daemon_restart_requested`. The daemon exits after Claude Code closes. On Linux, restart the daemon manually after updates.
-- Live numbers differ from historical categories. Live 13 means infiltration. Store it as `cat=infiltration` with `live_cat=13` for older readers. Never infer an all-clear from a number. Only confirmed ending titles suppress an update.
+- Live numbers differ from historical categories. Live 13 means infiltration. Store it as `cat=infiltration` with `live_cat=13` for older readers. Never infer an all-clear from a number or from a missing one: an entry with a title or cities but no number is stored as `cat=unknown`. Only confirmed ending titles suppress an update. They never remove an earlier warning.
 - Keep city mappings compatible with Bash 3.2. Merge active waves of the same type and retain other warnings in `concurrent`. Advance notices can live in `pre_alert`. Display through the later of 60 seconds after the last sighting and 180 seconds after the first.
 - `RED_ALERT_MODE=mock` uses offline scenarios. For tests use a temporary HOME and `RED_ALERT_STATE_DIR`, with sound off or a stub player.
 

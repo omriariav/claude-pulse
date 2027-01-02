@@ -224,7 +224,7 @@ After the automatic update on macOS, **start a new Claude Code session**. The ol
 
 Compact layouts may show just the green or muted icon. If the feed stays stale, check the daemon log in `~/.local/state/claude-pulse/red_alert_daemon.log`.
 
-Live category 13 means **infiltration**. No category number means “all clear”. Separate warnings can appear together, each with its own cities and display time. Advance warnings say “be prepared”. For instructions already in force, read the feed's original title.
+Live category 13 means **infiltration**. No category number stands for “all clear”. A known ending title is not shown as a new warning, and it does not remove an earlier one: each warning stays until its own display time runs out. Separate warnings can appear together, each with its own cities and display time. Advance warnings say “be prepared”. For instructions already in force, read the feed's original title.
 
 #### Setup
 
@@ -267,6 +267,8 @@ You can also configure directly in `~/.claude/settings.json`:
 ```
 
 Supports English city names, Hebrew names, zone-specific names (e.g., `Tel Aviv - City Center`), and fuzzy substring matching.
+
+An advance notice (“Pre-alert — be prepared”) is shown to every user, whatever the city filter. Only while another warning is active does it follow the filter too.
 
 #### Environment Variables
 
