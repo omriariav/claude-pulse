@@ -27,15 +27,15 @@ while IFS='|' read -r cat label sound; do
     assert_not_contains "$output" "🟢" "live $cat never green"
 done <<'CASES'
 1|MISSILES|missile
-2|ALERT|missile
+2|ALERT|category2
 3|EARTHQUAKE|none
 4|RADIOLOGICAL|none
 5|TSUNAMI|none
-6|UAV|missile
+6|UAV|uav
 7|HAZARDOUS MATERIALS|none
 8|ALERT|none
 10|Pre-alert|pre_alert
-13|INFILTRATION|missile
+13|INFILTRATION|infiltration
 14|Pre-alert|pre_alert
 101|DRILL|none
 102|DRILL|none
@@ -65,7 +65,7 @@ rm -f "$STATE_FILE"
 handle_alert missile 1 "Missile warning" '["Haifa"]' "$(date +%s)"
 requested=none
 handle_alert infiltration 13 "חדירת מחבלים - היכנסו מייד למרחב המוגן" '["Tel Aviv"]' "$(date +%s)"
-assert_equals "$requested" missile "infiltration requests the urgent sound"
+assert_equals "$requested" infiltration "infiltration requests the urgent sound"
 assert_equals "$(jq -r '.cat' "$STATE_FILE")" infiltration "legacy clients cannot read 13 as clear"
 assert_equals "$(jq -r '.live_cat' "$STATE_FILE")" 13 "original matrix ID preserved"
 output=$(run_pulse)

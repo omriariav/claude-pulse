@@ -116,8 +116,10 @@ handle_alert() {
                 cat=14
             fi
             ;;
-        13) cat=infiltration; sound=missile ;;
-        1|2|6) sound=missile ;;
+        13) cat=infiltration; sound=infiltration ;;
+        1) sound=missile ;;
+        2) sound=category2 ;;
+        6) sound=uav ;;
         3|4|5|7|8|101|102|103|104|105|106|107|110|113) ;;
         *)
             if is_resolution_title "$title"; then
@@ -136,7 +138,7 @@ handle_alert() {
     if [[ -n "$sound" ]] && cities_match_filter "$cities" "$cities_en"; then
         case "$sound" in
             pre_alert) play_sound pre_alert "$SOUND_DIR/early.m4a" "$id" ;;
-            missile) play_sound missile "$SOUND_DIR/go.m4a" "$id" ;;
+            missile|category2|uav|infiltration) play_sound "$sound" "$SOUND_DIR/go.m4a" "$id" ;;
         esac
     fi
 }
@@ -189,16 +191,16 @@ build_state() {
 }
 
 # Play alert sound with per-class cooldown (non-blocking)
-# Args: $1=sound_class ("missile" or "pre_alert"), $2=sound_file, $3=alert_id
+# Args: $1=sound_class (one per threat type), $2=sound_file, $3=alert_id
 play_sound() {
     local sound_class="$1"
     local sound_file="$2"
     local current_alert_id="$3"
     if [[ "$RED_ALERT_SOUND" == "off" ]]; then return; fi
-    # Per-class cooldown: missiles 60s, pre-alerts 120s
+    # Each urgent type has its own 60s cooldown. Pre-alerts keep 120s.
     local cooldown
     case "$sound_class" in
-        missile)   cooldown="${RED_ALERT_SOUND_COOLDOWN_MISSILE:-60}" ;;
+        missile|category2|uav|infiltration) cooldown="${RED_ALERT_SOUND_COOLDOWN_MISSILE:-60}" ;;
         pre_alert) cooldown="${RED_ALERT_SOUND_COOLDOWN_PRE:-120}" ;;
         *)         cooldown="${RED_ALERT_SOUND_COOLDOWN:-60}" ;;
     esac
