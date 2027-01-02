@@ -77,7 +77,7 @@ Shows today's estimated AI spend, read from a local cache file another tool writ
 - **Shown only when** `.v == 1`, `.day` is today in the timezone `.tz` names (the *file's* zone, not the machine's), and `.updated` is at most 900 s old (and at most 300 s in the future). Missing, broken, stale or other-day file → nothing, silently.
 - **Unresolvable `.tz`** (no TZif file under `${TZDIR:-/usr/share/zoneinfo}` — checked as a regular file starting with the `TZif` magic, so a directory like `Asia` or a non-zone file like `+VERSION` does not count: a typo, an abbreviation like `IST`, or a host without tzdata): `TZ=<bogus> date` does not fail, it prints UTC, so comparing against it would hide a correct cache for hours every day. Instead the day only has to be "today somewhere on Earth" (between the dates at `TZ=UTC+12` and `TZ=UTC-14`, POSIX strings that need no tzdata), and the 900 s freshness check does the rest.
 - **`.updated` formats**: `fromdateiso8601` alone accepts only `YYYY-MM-DDTHH:MM:SSZ`, so the `_ts` jq helper also parses fractional seconds and numeric offsets (`.123Z`, `+00:00`, `+0200`, `-05:30`) by regex and applies the offset. Anything else reads as epoch 0, which the age check rejects. Plain `Z` timestamps never touch the regex path (so a jq built without oniguruma still works for them).
-- **Hidden while a Red Alert banner is up** (`alert_segment` non-empty: active, pre-alert, all clear, recent) so the alert line is byte-identical to what it would be without a spend cache. It still shows beside the idle daemon indicator.
+- **Hidden while a Red Alert banner is up** (`alert_segment` non-empty: active, pre-alert, recent) so the alert line is byte-identical to what it would be without a spend cache. It still shows beside the idle daemon indicator.
 - **Rendering**: dim `day ~$29`; red `day ~$312!` when the cache says `over` (soft cap — an indication only). In minimal/regular/heavy it is prepended to `alert_part`; taboola has its own `_tb_spend` segment between cost and alert.
 - **`CLAUDE_PULSE_HIDE_SPEND`** hides it. The test suite sandboxes `CLAUDE_PULSE_SPEND_FILE` and unsets the `CLAUDE_PULSE_HIDE_*` switches in `helpers.sh setup()` so the developer's real cache and settings can't leak into other suites.
 
@@ -115,11 +115,13 @@ Shows uncommitted changes (staged + unstaged) via `LC_ALL=C git diff HEAD --shor
 
 ### Red Alert feature
 
-- **Two-script architecture**: `red-alert-daemon.sh` polls the Pikud HaOref API in the background, writes state to `/tmp/red_alert_state.json`. `claude-pulse` reads this file (no network I/O in statusline).
-- **Auto-start**: Daemon launches automatically when `RED_ALERT_CITIES` or `RED_ALERT_MODE` is set. PID tracked at `/tmp/red_alert_daemon.pid`.
-- **City mapping**: English→Hebrew mapping uses a `case` statement (not `declare -A`) for bash 3.2 compatibility on macOS.
-- **Alert persistence**: Active alerts shown for 60s, pre-alerts for 20min, all-clear for 15s after last detection.
-- **Mock mode**: `RED_ALERT_MODE=mock` cycles through fake alerts for testing without API calls.
+- `red-alert-daemon.sh` polls `https://www.oref.org.il/warningMessages/alert/Alerts.json`. The Bash and PowerShell status lines read local state. Keep their category handling and feed indicators in sync.
+- State lives in `~/.local/state/claude-pulse/` by default. The daemon writes `red_alert_state.json`, `red_alert_daemon.pid`, `daemon_version` and `feed_status`. The last file contains the PID, Unix timestamp and `checking`, `mock` or `ok`. Only a recent `ok` from the running PID permits green.
+- The macOS SessionStart hook processes `daemon_restart_requested`. The daemon exits after Claude Code closes. On Linux, restart the daemon manually after updates.
+- Live numbers differ from historical categories. Live 13 means infiltration. Store it as `cat=infiltration` with `live_cat=13` for older readers. Never infer an all-clear from a number. Only confirmed ending titles suppress an update.
+- Keep city mappings compatible with Bash 3.2. Merge active waves of the same type and retain other warnings in `concurrent`. Advance notices can live in `pre_alert`. Display through the later of 60 seconds after the last sighting and 180 seconds after the first.
+- `RED_ALERT_MODE=mock` uses offline scenarios. For tests use a temporary HOME and `RED_ALERT_STATE_DIR`, with sound off or a stub player.
+
 - **Testable paths**: `RED_ALERT_STATE_FILE` and `RED_ALERT_PID_FILE` env vars override defaults for isolated testing. Similarly, `CLAUDE_PULSE_CACHE_DIR` overrides `~/.cache/claude-pulse` (name/PR caches, update badges, diagnostics) — the test suite sandboxes it in `helpers.sh setup()` so runs are hermetic against the developer's real cache.
 
 ## Development

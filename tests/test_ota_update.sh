@@ -428,6 +428,77 @@ else
     check "no launchctl calls outside macOS" '[[ ! -s "$LAUNCHCTL_LOG" ]]'
 fi
 
+# Exercise the actual SessionStart restart hook, even inside the one-hour
+# update cooldown. Only this fixture's child process can be stopped.
+echo "--- Test: Replacing a hand-edited running daemon ---"
+(
+    export HOME="$TEST_DIR/restart-home"
+    installed="$HOME/.claude"
+    export RED_ALERT_STATE_DIR="$HOME/.local/state/claude-pulse"
+    export RED_ALERT_SOUND=off RED_ALERT_POLL_INTERVAL=0.1
+    unset RED_ALERT_STATE_FILE RED_ALERT_PID_FILE
+    mkdir -p "$installed" "$TEST_DIR/feed-stub"
+    cp "$SCRIPT_DIR/claude-pulse" "$installed/statusline-command.sh"
+    cp "$SCRIPT_DIR/red-alert-daemon.sh" "$installed/red-alert-daemon.sh"
+    cp "$SCRIPT_DIR/update.sh" "$installed/update.sh"
+    edit_fixture 's|^API_URL=.*|API_URL="https://www.oref.org.il/warningMessages/alert/Alerts.json?hand-edited"|' "$installed/red-alert-daemon.sh"
+    cat > "$TEST_DIR/feed-stub/curl" <<'SH'
+#!/bin/bash
+printf '%s\n' "${!#}" > "$HOME/polled"
+printf '\n200 '
+SH
+    chmod +x "$TEST_DIR/feed-stub/curl"
+    child=""
+    stop_fixture() {
+        if [[ -n "$child" ]]; then
+            kill "$child" 2>/dev/null || true
+            wait "$child" 2>/dev/null || true
+            child=""
+        fi
+    }
+    trap stop_fixture EXIT
+    start_fixture() {
+        local expected="$1" suffix="$2" i
+        PATH="$TEST_DIR/feed-stub:$PATH" RED_ALERT_MODE=all "$installed/red-alert-daemon.sh" &
+        child=$!
+        for ((i=0; i<80; i++)); do
+            if kill -0 "$child" 2>/dev/null &&
+               [[ "$(cat "$RED_ALERT_STATE_DIR/daemon_version" 2>/dev/null)" == "$expected" ]] &&
+               grep -q "^$child [0-9]* ok$" "$RED_ALERT_STATE_DIR/feed_status" 2>/dev/null &&
+               [[ "$(cat "$HOME/polled" 2>/dev/null)" == *"$suffix" ]]; then
+                return 0
+            fi
+            sleep 0.1
+        done
+        echo "Fixture daemon failed to poll for $expected" >&2
+        return 1
+    }
+    start_fixture "$current_ver" '?hand-edited'
+    old_child="$child"
+    run_update auto
+    cmp "$installed/red-alert-daemon.sh" "$FAKE_RELEASE_SRC/red-alert-daemon.sh"
+    kill -0 "$old_child"
+    before=$(RED_ALERT_MODE=all CLAUDE_PULSE_DENSITY=regular "$installed/statusline-command.sh" <<< "$PULSE_INPUT")
+    [[ "$before" == *"Daemon v$current_ver"* && "$before" != *"🟢"* ]]
+
+    # Only simulate launchd's stop/start on the exact kickstart request.
+    launchctl() {
+        [[ "$*" == "kickstart -k gui/$(id -u)/com.claude-pulse.red-alert" ]] || return 1
+        stop_fixture
+        start_fixture "$FAKE_VER" '/Alerts.json'
+    }
+    hook=$(sed -n 's/^ *RESTART_HOOK="\(.*\)"$/\1/p' "$SCRIPT_DIR/install.sh" | sed 's/\\\$/\$/g')
+    setup_hook=$(sed -n 's/^.*"command":"\(if .*daemon_restart_requested.*\)","timeout".*/\1/p' "$SCRIPT_DIR/.claude/commands/setup-statusline.md")
+    expected_hook='if [ -f ~/.local/state/claude-pulse/daemon_restart_requested ]; then rm -f ~/.local/state/claude-pulse/daemon_restart_requested; launchctl kickstart -k gui/$(id -u)/com.claude-pulse.red-alert 2>/dev/null; fi'
+    [[ "$hook" == "$expected_hook" && "$setup_hook" == "$expected_hook" ]]
+    eval "$expected_hook"
+    [[ "$child" != "$old_child" && ! -e "$RED_ALERT_STATE_DIR/daemon_restart_requested" ]]
+    if kill -0 "$old_child" 2>/dev/null; then exit 1; fi
+    after=$(RED_ALERT_MODE=all CLAUDE_PULSE_DENSITY=regular "$installed/statusline-command.sh" <<< "$PULSE_INPUT")
+    [[ "$after" == *"🟢 Alerts daemon ON"* ]]
+)
+pass "edited daemon replaced, old child stopped and updated child polling after SessionStart"
+
 # --- Results ---
 echo ""
 echo "=============================="

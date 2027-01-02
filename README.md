@@ -1,6 +1,8 @@
 # claude-pulse
 
-> Real-time token usage monitoring for Claude Code status line | **v3.7.1**
+> Real-time token usage monitoring for Claude Code status line | **v3.8.0**
+
+> **Red Alert users must update to v3.8.0.** Since the feed moved, v3.7.1 and earlier receive no alerts. After updating, [restart and check the feed indicator](#red-alert-pikud-haoref).
 
 **claude-pulse** displays your current Claude Code token usage directly in your status line, helping you stay aware of context consumption without running `/context` manually.
 
@@ -207,6 +209,23 @@ After adding your API key (for fallback), restart your terminal or run `source ~
 
 ### Red Alert (Pikud HaOref)
 
+**Keep using the official Home Front Command app and sirens.** This status line is a helper. Its daemon stops after you close all Claude Code sessions.
+
+After the automatic update on macOS, **start a new Claude Code session**. The old daemon can keep running until then. On Linux, restart the daemon manually. Check for 🟢 when no alert banner is showing.
+
+| Indicator | What it means |
+| --- | --- |
+| 🟢 Alerts daemon ON | The running daemon read the feed successfully within the last 30 seconds. Green says nothing about safety or whether every alert arrived. |
+| 🟡 Checking alerts feed | The daemon is waiting for its first successful read. |
+| 🟡 Alerts feed stale | The last good read is missing or at least 30 seconds old. A cached warning may still be visible. |
+| 🟡 Alerts daemon outdated or a daemon version with a restart hint | The installed and running versions differ. Start a new session on macOS or restart the daemon manually on Linux. |
+| 🔕 | The daemon is stopped. |
+| TEST alerts | Offline test mode uses simulated alerts. |
+
+Compact layouts may show just the green or muted icon. If the feed stays stale, check the daemon log in `~/.local/state/claude-pulse/red_alert_daemon.log`.
+
+Live category 13 means **infiltration**. No category number means “all clear”. Separate warnings can appear together, each with its own cities and display time. Advance warnings say “be prepared”. For instructions already in force, read the feed's original title.
+
 #### Setup
 
 Run the interactive setup command inside Claude Code:
@@ -265,20 +284,14 @@ Supports English city names, Hebrew names, zone-specific names (e.g., `Tel Aviv 
 | `RED_ALERT_CITIES` | comma-separated | Filter alerts to specific cities/zones |
 | `RED_ALERT_MODE` | `all` / `mock` | `all` = every alert. `mock` = offline test data |
 | `RED_ALERT_SOUND` | `off` | Disable alert sounds |
-| `RED_ALERT_SOUND_COOLDOWN_MISSILE` | seconds | Min time between missile sounds (default 60) |
-| `RED_ALERT_SOUND_COOLDOWN_PRE` | seconds | Min time between pre-alert sounds (default 120) |
+| `RED_ALERT_SOUND_COOLDOWN_MISSILE` | seconds | Minimum interval for each urgent type independently (default 60) |
+| `RED_ALERT_SOUND_COOLDOWN_PRE` | seconds | Minimum interval between early-warning sounds (default 120) |
 
 #### Architecture
 
-The daemon runs as a macOS LaunchAgent, managed by launchd. It auto-starts when Claude Code opens (via SessionStart hook) and self-terminates ~30s after all Claude Code instances close (heartbeat mechanism). State is stored in `~/.local/state/claude-pulse/`.
+On macOS, launchd manages the Red Alert LaunchAgent. The SessionStart hook installed by setup restarts the daemon when the status line requests it after an update. The daemon checks for Claude Code processes and uses a status line heartbeat as a fallback.
 
-The recommended SessionStart hook command (in `~/.claude/settings.json`):
-
-```bash
-launchctl list | grep -q com.claude-pulse.red-alert || launchctl load ~/Library/LaunchAgents/com.claude-pulse.red-alert.plist; launchctl kickstart "gui/$(id -u)/com.claude-pulse.red-alert" >/dev/null 2>&1; true
-```
-
-This checks if the service is already loaded before trying to load it, avoiding errors when the daemon is already running via `RunAtLoad`.
+The daemon polls `https://www.oref.org.il/warningMessages/alert/Alerts.json` every two seconds by default. It follows only HTTPS redirects on `www.oref.org.il`. A quiet HTTP 200 counts as a successful read. The status line reads local files in `~/.local/state/claude-pulse/`.
 
 ### Model Detection
 
@@ -317,6 +330,7 @@ You can! But claude-pulse offers:
 
 | Version | Highlights |
 |---------|-----------|
+| **v3.8.0** | Restores Red Alert polling, warns when the feed is stale, corrects infiltration and other alert labels, and keeps overlapping warnings visible. Start a new Claude Code session after updating on macOS. |
 | **v3.7.1** | Interrupted updates roll back at the next start without waiting for the hourly check. The status line tells you when the alert daemon restarts on macOS and when to restart it manually on Linux. |
 | **v3.7.0** | Reset times and session duration — from 50% use, `5h` and `7d` show the time left until the limit resets (`5h:82% (1h20m)`), and the status line shows how long the session has been running (`⏱ 1h23m`); in all four densities and in `claude-pulse.ps1`; hide them with `CLAUDE_PULSE_HIDE_RESET` / `CLAUDE_PULSE_HIDE_DURATION`; the Windows script no longer uses syntax that Windows PowerShell 5.1 can't parse (copy the new script by hand to update) |
 | **v3.6.0** | Responsive wrapping — on a narrow terminal (a phone, a split pane) a row that does not fit breaks between segments onto extra rows instead of being cut off with `…`, in all four Bash densities; uses the width Claude Code passes (`COLUMNS`), keeps a Red Alert banner whole, output unchanged when everything fits; `CLAUDE_PULSE_WRAP=off` turns it off; `taboola` no longer prints a `substring expression` error when the session has a name |
