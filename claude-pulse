@@ -1820,8 +1820,8 @@ case "$density" in
             fi
             limited_diff --quiet
             case $? in
-                0) git -C "$cwd" -c diff.autoRefreshIndex=false diff --cached --quiet 2>/dev/null ||
-                       _tb_git="${_tb_git} ${T_GRN}+${T_RST}" ;;
+                0) limited_diff --cached --quiet
+                   [[ $? == 1 ]] && _tb_git="${_tb_git} ${T_GRN}+${T_RST}" ;;
                 2) ;;  # too slow to know
                 *) _tb_git="${_tb_git} ${T_RED}*${T_RST}" ;;
             esac

@@ -118,6 +118,26 @@ for density in heavy taboola; do
     assert_equals "$took" ok "$density three redraws in a slow repository"
     assert_equals "$(wc -l < "$TEST_TMPDIR/diff.log" | tr -d ' ')" 1 "$density slow diff is not tried again at once"
 done
+
+# Only the staged diff is slow. Taboola asks for it after a clean working tree.
+git -C "$repo" add changed
+cat > "$TEST_TMPDIR/bin/git" <<EOF
+#!/bin/bash
+case " \$* " in *" diff --cached "*) exec sleep 8 ;; esac
+exec "$real_git" "\$@"
+EOF
+"$TEST_TMPDIR/bin/git" --version >/dev/null
+setup_mock_state 1 '["Haifa"]'
+rm -rf "$CLAUDE_PULSE_CACHE_DIR"
+start=$(date +%s)
+output=$(PATH="$TEST_TMPDIR/bin:$PATH" RED_ALERT_MODE=all run_pulse "{\"cwd\":\"$repo\"}" taboola)
+took=$(( $(date +%s) - start ))
+(( took <= 3 )) && took=ok
+assert_equals "$took" ok "taboola redraw with a slow staged diff"
+assert_contains "$output" "MISSILES" "taboola alert with a slow staged diff"
+assert_not_contains "$output" "+" "no staged marker when too slow to know"
+rm -rf "$CLAUDE_PULSE_CACHE_DIR"
+assert_contains "$(run_pulse "{\"cwd\":\"$repo\"}" taboola)" "+" "staged marker is shown"
 rm -f "$TEST_TMPDIR/bin/git" "$RED_ALERT_STATE_FILE"
 
 # The newest usage of this session, without reading the rest of the transcript.
