@@ -9,7 +9,7 @@ export LOG_FILE="$TEST_TMPDIR/daemon.log"
 export DISTRICTS_FILE="$TEST_TMPDIR/missing"
 export SOUND_DIR="$TEST_TMPDIR"
 
-for func in log write_state is_resolution_title handle_alert build_state translate_cities cities_match_filter; do
+for func in log write_state is_resolution_title is_enter_title handle_alert build_state translate_cities cities_match_filter; do
     eval "$(sed -n "/^${func}()/,/^}/p" "$SCRIPT_DIR/red-alert-daemon.sh")"
 done
 # No audio subprocess. Record the requested sound class before cooldown.
@@ -61,7 +61,7 @@ assert_equals "$(test -f "$STATE_FILE" && echo written || echo absent)" absent "
 handle_alert enter 10 "היכנסו מייד למרחב המוגן" '["Test City"]' "$(date +%s)"
 assert_equals "$(jq -r '.cat' "$STATE_FILE")" 10 "entry instruction is a main alert"
 assert_contains "$(run_pulse)" "ALERT · Enter the protected space now" "urgent title stays visible"
-assert_equals "$requested" pre_alert "urgent message keeps its sound"
+assert_equals "$requested" enter "an order to enter now has the urgent sound"
 # Independent expectations for the entire official flash list, in fixture order.
 flash_cases=$(cat <<'FLASH'
 yellow|איום מלבנון - התקרבו למרחב מוגן
@@ -122,7 +122,9 @@ while IFS='|' read -r expected title; do
     esac
     assert_equals "$colour" "$expected" "flash colour for $title"
     assert_contains "$output" "$(en_title "$title")" "flash title shown in English"
-    assert_equals "$requested" pre_alert "flash keeps its sound"
+    sound=pre_alert
+    [[ "$(en_title "$title")" =~ (^|:\ )([Ee]nter|[Ss]eclude)\  ]] && sound=enter
+    assert_equals "$requested" "$sound" "flash sound for $title"
 done <<< "$flash_cases
 red|Unknown flash
 red|בדקות הקרובות צפויות להתקבל התרעות — extra instructions"

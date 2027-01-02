@@ -7,7 +7,7 @@ unset RED_ALERT_MODE RED_ALERT_CITIES
 setup_mock_daemon
 STATE_FILE="$RED_ALERT_STATE_FILE"
 export LOG_FILE="$TEST_TMPDIR/daemon.log" SOUND_DIR="$TEST_TMPDIR" DISTRICTS_FILE="$TEST_TMPDIR/districts.json"
-for func in log write_state is_resolution_title handle_alert build_state translate_cities cities_match_filter; do
+for func in log write_state is_resolution_title is_enter_title handle_alert build_state translate_cities cities_match_filter; do
     eval "$(sed -n "/^${func}()/,/^}/p" "$SCRIPT_DIR/red-alert-daemon.sh")"
 done
 play_sound() { :; }
