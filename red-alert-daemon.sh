@@ -146,175 +146,48 @@ handle_alert() {
 # Build state JSON safely using jq (handles quotes/escapes in API data)
 build_state() {
     local id="$1" cat="$2" title="$3" cities="$4" cities_en="$5" last_seen="$6" cleared="$7"
-    # Determine first_seen: keep existing if same alert, otherwise use last_seen
-    local first_seen="$last_seen"
-    if [[ -f "$STATE_FILE" ]]; then
-        local prev_id prev_first
-        prev_id=$(jq -r '.alert_id // ""' "$STATE_FILE" 2>/dev/null)
-        prev_first=$(jq -r '.first_seen_unix // 0' "$STATE_FILE" 2>/dev/null)
-        if [[ "$prev_id" == "$id" ]] && [[ "$prev_first" != "0" ]] && [[ "$prev_first" != "null" ]]; then
-            first_seen="$prev_first"
-            # Preserve accumulated cities from prior merges (re-poll of same ID must not lose them)
-            local _prev_du _now_main
-            _prev_du=$(jq -r '.display_until_unix // 0' "$STATE_FILE" 2>/dev/null)
-            _now_main=$(date +%s)
-            if [[ "$_prev_du" != "0" ]] && (( _prev_du >= _now_main )); then
-                cities=$(jq -s '.[0] + .[1] | unique' <(echo "$cities") <(jq '.cities // []' "$STATE_FILE") 2>/dev/null)
-                cities_en=$(jq -s '.[0] + .[1] | unique' <(echo "$cities_en") <(jq '.cities_en // []' "$STATE_FILE") 2>/dev/null)
-            fi
-        fi
+    # Flatten the previous snapshot before merging. A wave may match the
+    # primary alert, an earlier concurrent alert, or a nested pre-alert.
+    local previous=""
+    if [[ -s "$STATE_FILE" ]]; then
+        previous=$(jq -c 'select(type == "object")' "$STATE_FILE" 2>/dev/null) || previous=""
     fi
-    # Display until: max(last_seen + 60, first_seen + 180) for active alerts
-    local display_until=0
-    if [[ "$cleared" == "0" ]] && [[ -n "$cat" ]] && [[ "$cat" != "" ]]; then
-        local opt1=$(( last_seen + 60 ))
-        local opt2=$(( first_seen + 180 ))
-        display_until=$(( opt1 > opt2 ? opt1 : opt2 ))
-    fi
-    # Merge cities with existing main alert if same category and TTL still active
-    # Different alert waves for different areas should accumulate, not replace
-    if [[ -f "$STATE_FILE" ]] && [[ "$cleared" == "0" ]] && [[ -n "$cat" ]]; then
-        local prev_cat prev_du
-        prev_cat=$(jq -r '.cat // ""' "$STATE_FILE" 2>/dev/null)
-        prev_du=$(jq -r '.display_until_unix // 0' "$STATE_FILE" 2>/dev/null)
-        local now_merge
-        now_merge=$(date +%s)
-        if [[ "$prev_cat" == "$cat" ]] && [[ "$prev_id" != "$id" ]] && [[ "$prev_du" != "0" ]] && (( prev_du > now_merge )); then
-            cities=$(jq -s '.[0] + .[1] | unique' <(echo "$cities") <(jq '.cities // []' "$STATE_FILE") 2>/dev/null)
-            cities_en=$(jq -s '.[0] + .[1] | unique' <(echo "$cities_en") <(jq '.cities_en // []' "$STATE_FILE") 2>/dev/null)
-            # Keep earlier first_seen for longer display window
-            if [[ "$prev_first" != "0" ]] && [[ "$prev_first" != "null" ]] && (( prev_first < first_seen )); then
-                first_seen="$prev_first"
-            fi
-            # Recalculate display_until with merged first_seen
-            opt2=$(( first_seen + 180 ))
-            display_until=$(( opt1 > opt2 ? opt1 : opt2 ))
-            # Keep later display_until
-            if (( prev_du > display_until )); then
-                display_until="$prev_du"
-            fi
-            log "ALERT MERGE: combined ${id} with existing ${prev_id} (cat=${cat})"
-        fi
-    fi
-    # Handle pre_alert coexistence:
-    # - Urgent alert overwriting pre-alert → save pre-alert in pre_alert field
-    # - Pre-alert arriving while missile is active → store in pre_alert, keep missile as main
-    local pre_alert="null"
-    if [[ -f "$STATE_FILE" ]]; then
-        local prev_cat
-        prev_cat=$(jq -r '.cat // ""' "$STATE_FILE" 2>/dev/null)
-        if [[ "$cat" == "14" ]] && [[ "$prev_cat" =~ ^(1|2|6|10|13|infiltration)$ ]]; then
-            # Pre-alert arriving while an urgent alert is main → don't overwrite, store as pre_alert
-            # Preserve first_seen if same pre-alert ID already stored
-            local pre_first_seen="$first_seen"
-            local existing_pre_id
-            existing_pre_id=$(jq -r '.pre_alert.alert_id // ""' "$STATE_FILE" 2>/dev/null)
-            if [[ "$existing_pre_id" == "$id" ]]; then
-                local existing_pre_first existing_pre_du_early
-                existing_pre_first=$(jq -r '.pre_alert.first_seen_unix // 0' "$STATE_FILE" 2>/dev/null)
-                existing_pre_du_early=$(jq -r '.pre_alert.display_until_unix // 0' "$STATE_FILE" 2>/dev/null)
-                if [[ "$existing_pre_first" != "0" ]] && [[ "$existing_pre_first" != "null" ]]; then
-                    pre_first_seen="$existing_pre_first"
-                fi
-                # Preserve accumulated cities from prior merges (re-poll of same ID must not lose them)
-                local _now_early
-                _now_early=$(date +%s)
-                if [[ "$existing_pre_du_early" != "0" ]] && (( existing_pre_du_early >= _now_early )); then
-                    cities=$(jq -s '.[0] + .[1] | unique' <(echo "$cities") <(jq -c '.pre_alert.cities // []' "$STATE_FILE") 2>/dev/null)
-                    cities_en=$(jq -s '.[0] + .[1] | unique' <(echo "$cities_en") <(jq -c '.pre_alert.cities_en // []' "$STATE_FILE") 2>/dev/null)
-                fi
-            fi
-            local pre_display_until
-            local p_opt1=$(( last_seen + 60 ))
-            local p_opt2=$(( pre_first_seen + 180 ))
-            pre_display_until=$(( p_opt1 > p_opt2 ? p_opt1 : p_opt2 ))
-            # Merge with existing pre_alert if its TTL is still active (different areas accumulate)
-            local merged_cities="$cities"
-            local merged_cities_en="$cities_en"
-            local existing_pre_du
-            existing_pre_du=$(jq -r '.pre_alert.display_until_unix // 0' "$STATE_FILE" 2>/dev/null)
-            local now_merge
-            now_merge=$(date +%s)
-            if [[ "$existing_pre_du" != "0" ]] && (( existing_pre_du > now_merge )) && [[ "$existing_pre_id" != "$id" ]]; then
-                # Existing pre_alert still active and different ID — merge cities (union)
-                merged_cities=$(jq -s '.[0] + .[1] | unique' <(echo "$cities") <(jq '.pre_alert.cities // []' "$STATE_FILE") 2>/dev/null)
-                merged_cities_en=$(jq -s '.[0] + .[1] | unique' <(echo "$cities_en") <(jq '.pre_alert.cities_en // []' "$STATE_FILE") 2>/dev/null)
-                # Keep earlier first_seen for longer display
-                local existing_pre_fs
-                existing_pre_fs=$(jq -r '.pre_alert.first_seen_unix // 0' "$STATE_FILE" 2>/dev/null)
-                if [[ "$existing_pre_fs" != "0" ]] && (( existing_pre_fs < pre_first_seen )); then
-                    pre_first_seen="$existing_pre_fs"
-                    p_opt2=$(( pre_first_seen + 180 ))
-                    pre_display_until=$(( p_opt1 > p_opt2 ? p_opt1 : p_opt2 ))
-                fi
-                # Keep later display_until
-                if (( existing_pre_du > pre_display_until )); then
-                    pre_display_until="$existing_pre_du"
-                fi
-                log "PRE-ALERT MERGE: combined ${id} with existing ${existing_pre_id}"
-            fi
-            local pre_obj
-            pre_obj=$(jq -n --arg id "$id" --arg cat "$cat" --arg title "$title" \
-                --argjson cities "$merged_cities" --argjson cities_en "$merged_cities_en" \
-                --argjson last_seen "$last_seen" --argjson first_seen "$pre_first_seen" \
-                --argjson display_until "$pre_display_until" \
-                '{alert_id:$id,cat:$cat,title:$title,cities:$cities,cities_en:$cities_en,last_seen_unix:$last_seen,first_seen_unix:$first_seen,display_until_unix:$display_until}')
-            jq --argjson pa "$pre_obj" '.pre_alert = $pa' "$STATE_FILE"
-            return
-        elif [[ "$prev_cat" == "14" ]] && [[ "$cat" == "14" ]] && [[ "$prev_id" != "$id" ]]; then
-            # New pre-alert replacing existing pre-alert with different ID → merge cities if TTL active
-            local prev_du
-            prev_du=$(jq -r '.display_until_unix // 0' "$STATE_FILE" 2>/dev/null)
-            local now_merge
-            now_merge=$(date +%s)
-            if [[ "$prev_du" != "0" ]] && (( prev_du > now_merge )); then
-                cities=$(jq -s '.[0] + .[1] | unique' <(echo "$cities") <(jq '.cities // []' "$STATE_FILE") 2>/dev/null)
-                cities_en=$(jq -s '.[0] + .[1] | unique' <(echo "$cities_en") <(jq '.cities_en // []' "$STATE_FILE") 2>/dev/null)
-                # Keep earlier first_seen
-                if [[ "$prev_first" != "0" ]] && (( prev_first < first_seen )); then
-                    first_seen="$prev_first"
-                fi
-                # Keep later display_until
-                if (( prev_du > display_until )); then
-                    display_until="$prev_du"
-                fi
-                log "PRE-ALERT MERGE (main): combined ${id} with existing ${prev_id}"
-            fi
-        elif [[ "$prev_cat" == "14" ]] && [[ "$cat" =~ ^(1|2|6|10|13|infiltration)$ ]]; then
-            # Urgent alert overwriting pre-alert → preserve pre-alert
-            pre_alert=$(jq -c '{alert_id,cat,title,cities,cities_en,last_seen_unix,first_seen_unix,display_until_unix}' "$STATE_FILE" 2>/dev/null)
-        else
-            # Carry forward pre_alert if its own TTL is still active, regardless of main cat
-            local existing_pre
-            existing_pre=$(jq -c '.pre_alert // null' "$STATE_FILE" 2>/dev/null)
-            if [[ -n "$existing_pre" ]] && [[ "$existing_pre" != "null" ]]; then
-                local existing_pre_du now_cf
-                existing_pre_du=$(echo "$existing_pre" | jq -r '.display_until_unix // 0' 2>/dev/null)
-                now_cf=$(date +%s)
-                if [[ "$existing_pre_du" != "0" ]] && (( existing_pre_du >= now_cf )); then
-                    pre_alert="$existing_pre"
-                fi
-            fi
-        fi
-    fi
-    # Keep simultaneous threats independent. A 13 cannot replace a missile
-    # warning for a different area (or vice versa). Never nest previous snapshots.
-    local concurrent='[]'
-    if [[ -f "$STATE_FILE" ]]; then
-        concurrent=$(jq -c --arg cat "$cat" --argjson seen "$last_seen" '
-            def infiltration: . == "13" or . == "infiltration";
-            [(.concurrent[]?, del(.concurrent, .pre_alert))
-             | select(.display_until_unix >= $seen and .cat != "14" and .cat != $cat)
-             | select((.cat | infiltration) != ($cat | infiltration))]' "$STATE_FILE" 2>/dev/null) || concurrent='[]'
-    fi
-    jq -n --arg id "$id" --arg cat "$cat" --arg title "$title" \
+    [[ -n "$previous" ]] || previous='{}'
+    jq --arg id "$id" --arg cat "$cat" --arg title "$title" \
         --argjson cities "$cities" --argjson cities_en "$cities_en" \
-        --argjson last_seen "$last_seen" --argjson cleared "$cleared" \
-        --argjson first_seen "$first_seen" --argjson display_until "$display_until" \
-        --argjson concurrent "$concurrent" --argjson pre_alert "$pre_alert" \
-        '{alert_id:$id,cat:$cat,title:$title,cities:$cities,cities_en:$cities_en,last_seen_unix:$last_seen,cleared_unix:$cleared,first_seen_unix:$first_seen,display_until_unix:$display_until,pre_alert:$pre_alert}
-        | if $cat == "infiltration" then .live_cat = "13" else . end
-        | if ($concurrent | length) > 0 then .concurrent = $concurrent else . end'
+        --argjson seen "$last_seen" --argjson cleared "$cleared" '
+        def active:
+            (del(.concurrent, .pre_alert), .pre_alert, .concurrent[]?)
+            | select(.cat and .cat != "" and .display_until_unix >= $seen)
+            | if .cat == "13" then .cat = "infiltration" | .live_cat = "13" else . end;
+        # A warning without a city list must stay visible outside a later
+        # local wave. A shared or missing alert ID never joins two categories.
+        def same_wave:
+            .cat == $cat and ((.cities | length == 0) == ($cities | length == 0));
+        def updated($prior):
+            ([$seen, ($prior.first_seen_unix | select(. > 0))] | min) as $first |
+            {alert_id:$id, cat:$cat, title:$title, last_seen_unix:$seen,
+             cleared_unix:$cleared, first_seen_unix:$first,
+             cities:(if $prior then ($cities + $prior.cities | unique) else $cities end),
+             cities_en:(if $prior then ($cities_en + $prior.cities_en | unique) else $cities_en end),
+             display_until_unix:([($seen + 60), ($first + 180), ($prior.display_until_unix // 0)] | max)}
+            | if $cat == "infiltration" then .live_cat = "13" else . end;
+        if $cleared != 0 or $cat == "" then
+            updated(null) | .display_until_unix = 0 | .pre_alert = null
+        else
+            [active] as $old |
+            updated($old | map(select(same_wave)) | first) as $new |
+            ([$new] + ($old | map(select(same_wave | not)))) as $all |
+            # Keep the newest main warning first for older statuslines.
+            ($all | map(select(.cat != "14"))) as $warnings |
+            ($all | map(select(.cat == "14"))) as $early |
+            if ($warnings | length) > 0 then
+                $warnings[0] + {pre_alert:$early[0], concurrent:($warnings[1:] + $early[1:])}
+            else
+                $early[0] + {pre_alert:null, concurrent:$early[1:]}
+            end
+            | if .concurrent == [] then del(.concurrent) else . end
+        end' <<< "$previous"
 }
 
 # Play alert sound with per-class cooldown (non-blocking)

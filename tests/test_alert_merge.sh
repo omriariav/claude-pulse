@@ -66,7 +66,7 @@ assert_contains "$result5" "Haifa" "pre-as-main merge: Haifa added"
 now7=$(date +%s)
 write_state "$(build_state "miss1" "1" "missiles" '["תל אביב"]' '["Tel Aviv"]' "$now7" 0)"
 result6=$(build_state "uav1" "6" "uav" '["מטולה"]' '["Metula"]' "$((now7+5))" 0)
-assert_not_contains "$result6" "Tel Aviv" "diff category: cat 1 cities not merged into cat 6"
+assert_not_contains "$(echo "$result6" | jq '.cities_en')" "Tel Aviv" "diff category: cat 1 cities not merged into cat 6"
 assert_contains "$result6" "Metula" "diff category: cat 6 cities present"
 
 # test_pre_alert_survives_infiltration: pre_alert kept when main transitions to infiltration

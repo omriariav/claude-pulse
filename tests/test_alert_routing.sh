@@ -84,5 +84,27 @@ output=$(run_pulse)
 assert_contains "$output" "Unknown warning" "unknown without cities stays visible"
 assert_not_contains "$output" "🟢" "unknown without cities never green"
 
+# A third wave must find the first one even after it moved to concurrent.
+export RED_ALERT_CITIES=Haifa
+while IFS='|' read -r first second label; do
+    rm -f "$STATE_FILE"
+    now=$(date +%s)
+    handle_alert a "$first" first '["Haifa"]' "$((now-10))"
+    handle_alert b "$second" second '["Tel Aviv"]' "$((now-5))"
+    assert_contains "$(run_pulse)" "$label" "$first then $second keeps Haifa"
+    handle_alert c "$first" third '["Eilat"]' "$now"
+    assert_contains "$(run_pulse)" "$label" "$first then $second then $first keeps Haifa"
+    assert_equals "$(jq -r '.first_seen_unix' "$STATE_FILE")" "$((now-10))" "original display window"
+    assert_equals "$(jq -r '.concurrent | length' "$STATE_FILE")" 1 "no nested or duplicate category"
+    handle_alert d "$second" later '["Jerusalem"]' "$((now+181))"
+    assert_not_contains "$(jq -r '.cities, .concurrent' "$STATE_FILE")" Haifa "expired cities stay expired"
+done <<'WAVES'
+1|13|MISSILES
+13|1|INFILTRATION
+1|6|MISSILES
+6|1|UAV
+1|3|MISSILES
+WAVES
+
 cleanup
 report
