@@ -53,7 +53,8 @@ write_state() {
 
 # Exact stand-down titles only. The same generic update can be a warning,
 # and a longer message can include new instructions after an ending.
-# Source: alertsTranslation.json, matrixCatId 10 (see tests/cat10-titles.json).
+# Source: https://www.oref.org.il/alerts/alertsTranslation.json, matrixCatId 10.
+# Only the 34 update titles absent from flash (tests/cat10-titles.json).
 is_resolution_title() {
     local title="$1"
     title=${title#"${title%%[![:space:]]*}"}
@@ -93,18 +94,6 @@ is_resolution_title() {
         "סכנת פיצוץ והדף חזק - ניתן לצאת מהמרחב המוגן") return 0 ;;
         "רעידת אדמה - הנחיות חזרה למבנים") return 0 ;;
         "שלילת סכנת חומרים מסוכנים") return 0 ;;
-        "הוסרה ההתרעה") return 0 ;;
-        "הוסרו ההתרעות") return 0 ;;
-        "הסתיים האירוע") return 0 ;;
-        "הסתיימה ההתקפה") return 0 ;;
-        "הסתיימו ההתרעות") return 0 ;;
-        "בוטל האירוע") return 0 ;;
-        "בוטלה ההתרעה") return 0 ;;
-        "בוטלו ההתרעות") return 0 ;;
-        "נשלל החשש לחדירת מחבלים") return 0 ;;
-        "נשללה החדירה") return 0 ;;
-        "נשללו ההתרעות") return 0 ;;
-        "אין חשש לחדירת מחבלים") return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -113,11 +102,11 @@ is_resolution_title() {
 # 14 is our legacy pre-alert state. Never persist a live 13 verbatim in cat:
 # older clients would render it as a green all-clear instead of a red warning.
 handle_alert() {
-    local id="$1" cat="$2" title="$3" cities="$4" seen="$5" cities_en sound=""
+    local id="$1" cat="$2" title="$3" cities="$4" seen="$5" cities_en sound="" unknown=false
     case "$cat" in
         10|14)
             if is_resolution_title "$title"; then
-                log "RESOLUTION cat=$cat id=$id"
+                log "RESOLUTION cat=$cat title=$title id=$id"
                 return
             fi
             sound=pre_alert
@@ -130,9 +119,18 @@ handle_alert() {
         13) cat=infiltration; sound=missile ;;
         1|2|6) sound=missile ;;
         3|4|5|7|8|101|102|103|104|105|106|107|110|113) ;;
-        *) is_resolution_title "$title" && return ;;
+        *)
+            if is_resolution_title "$title"; then
+                log "RESOLUTION Unknown category: $cat title=$title id=$id"
+                return
+            fi
+            log "Unknown category: $cat title=$title id=$id"
+            unknown=true
+            ;;
     esac
-    log "ALERT cat=$2 title=$title id=$id cities=$cities"
+    if [[ "$unknown" == false ]]; then
+        log "ALERT cat=$2 title=$title id=$id cities=$cities"
+    fi
     cities_en=$(translate_cities "$cities")
     write_state "$(build_state "$id" "$cat" "$title" "$cities" "$cities_en" "$seen" 0)"
     if [[ -n "$sound" ]] && cities_match_filter "$cities" "$cities_en"; then

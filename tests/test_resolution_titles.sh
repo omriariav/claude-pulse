@@ -20,18 +20,6 @@ resolution_titles=(
     "התרעת שווא על רעידת אדמה"
     "האירוע הסתיים"
     "הוסר החשש לחדירת מחבלים"           # "concern of terrorist infiltration removed" (the original bug)
-    "הוסרה ההתרעה"                       # feminine "removed"
-    "הוסרו ההתרעות"                      # plural "removed"
-    "הסתיים האירוע"                      # "event ended" (cat=10 precedent)
-    "הסתיימה ההתקפה"                     # feminine "ended"
-    "הסתיימו ההתרעות"                    # plural "ended"
-    "בוטל האירוע"                        # "event cancelled"
-    "בוטלה ההתרעה"                       # feminine "cancelled"
-    "בוטלו ההתרעות"                      # plural "cancelled"
-    "נשלל החשש לחדירת מחבלים"          # "infiltration concern ruled out"
-    "נשללה החדירה"                       # feminine "ruled out"
-    "נשללו ההתרעות"                      # plural "ruled out"
-    "אין חשש לחדירת מחבלים"             # "no concern of infiltration"
 )
 
 for title in "${resolution_titles[@]}"; do
@@ -46,6 +34,7 @@ done
 
 # Legitimate pre-alerts — must NOT match (return 1)
 pre_alert_titles=(
+    "הוסרה ההתרעה"  # Unverified variants are not in the official list.
     "האירוע לא הסתיים"
     "חדירת מחבלים - אין לצאת מהמרחב המוגן"
     "היכנסו מייד למרחב המוגן"

@@ -153,6 +153,9 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         assert "Warning 100%" in render() and "🟢" not in render()
         poll(200, json.dumps(unknown).encode())
         assert "Warning 100%" in render()
+        log = (tmp / "red_alert_daemon.log").read_text()
+        assert log.count("Unknown category: 90 title=Warning 100%") == 2
+        assert "ALERT cat=90" not in log
         health.unlink()
         health.mkdir()
         poll(200, ALERT)

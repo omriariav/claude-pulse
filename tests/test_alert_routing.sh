@@ -55,6 +55,7 @@ while IFS= read -r title; do
     handle_alert ended 10 "$title" '["Test City"]' "$(date +%s)"
 done < <(jq -r '(.update - .flash)[]' "$SCRIPT_DIR/tests/cat10-titles.json")
 assert_equals "$requested" none "stand-down messages never request audio"
+assert_contains "$(cat "$LOG_FILE")" "RESOLUTION cat=10 title=האירוע הסתיים" "ending logged with number and title"
 assert_equals "$(test -f "$STATE_FILE" && echo written || echo absent)" absent "no stand-down banner"
 
 handle_alert enter 10 "היכנסו מייד למרחב המוגן" '["Test City"]' "$(date +%s)"
