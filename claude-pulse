@@ -1,5 +1,5 @@
 #!/bin/bash
-# claude-pulse v3.7.1: Real-time token usage for Claude Code status line
+# claude-pulse v3.8.0: Real-time token usage for Claude Code status line
 # Uses billing API (transcript) for accurate FULL context usage
 # Falls back to native context_window when transcript unavailable
 # Displays current model name and AI-generated conversation names
@@ -247,16 +247,17 @@ if [[ -z "$input_tokens" ]] || [[ "$input_tokens" == "null" ]]; then
     fi
 fi
 
-# If still no data, check if transcript exists but has no usage yet
-if [[ -z "$input_tokens" ]] || [[ "$input_tokens" == "null" ]]; then
+# The feed is independent of token usage. Defer the fallback line until its
+# alert is available, without doing conversation or git lookups on this path.
+reset="$C_RESET"
+usage_fallback=""
+if [[ -z "$input_tokens" || "$input_tokens" == "null" ]]; then
     if [[ ! -f "$transcript_path" ]]; then
-        printf "🧠 Transcript not found 📁 ${short_cwd}"
-        exit 0
+        usage_fallback="🧠 Transcript not found 📁 $short_cwd"
+    else
+        usage_fallback="🧠 No token usage yet 📁 $short_cwd"
     fi
-    printf "🧠 No token usage yet 📁 ${short_cwd}"
-    exit 0
-fi
-
+else
 # Calculate percentage
 percent=$(awk "BEGIN {printf \"%.0f\", ($input_tokens/$context_limit)*100}")
 
@@ -292,8 +293,6 @@ elif (( percent >= 50 )); then
 else
     color="$C_GREEN"
 fi
-reset="$C_RESET"
-
 # Generate a short name via AI APIs. Takes prompt as $1, returns name via stdout.
 generate_name_via_api() {
     local prompt="$1"
@@ -563,6 +562,8 @@ if [[ -n "$branch" ]]; then
     esac
 fi
 
+fi # token usage available
+
 # Evaluate alert display state: "active", "recent", or "expired"
 # Args: $1=cat, $2=display_until, $3=first_seen, $4=last_seen, $5=now
 evaluate_alert() {
@@ -574,7 +575,6 @@ evaluate_alert() {
     else
         local age=$(( now - last_seen ))
         case "$cat" in
-            13) (( age <= 15 )) && { echo "active"; return; } ;;
             14) (( age <= 1200 )) && { echo "active"; return; } ;;
             *)  (( age <= 60 )) && { echo "active"; return; } ;;
         esac
@@ -582,16 +582,61 @@ evaluate_alert() {
     echo "expired"
 }
 
-# Filter alert cities based on RED_ALERT_CITIES config
+# Read RED_ALERT_CITIES once per run, not once per city. A large alert can name
+# 1500 cities, and the next redraw can cancel a statusline that is too slow.
 # SYNC: keep in sync with red-alert-daemon.sh:cities_match_filter()
+# Sets city_terms: two lines per filter, its lower-case text and the Hebrew name.
+prepare_city_terms() {
+    local filter hebrew city_filters
+    city_terms=""
+    IFS=',' read -ra city_filters <<< "$RED_ALERT_CITIES"
+    for filter in "${city_filters[@]}"; do
+        filter=$(echo "$filter" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+        [[ -z "$filter" ]] && continue
+        # Map English filter to Hebrew for cross-language matching
+        hebrew=""
+        case "$filter" in
+            "tel aviv") hebrew="תל אביב" ;;
+            "ramat gan") hebrew="רמת גן" ;;
+            "jerusalem") hebrew="ירושלים" ;;
+            "haifa") hebrew="חיפה" ;;
+            "beer sheva"|"beersheba"|"beersheva") hebrew="באר שבע" ;;
+            "ashdod") hebrew="אשדוד" ;;
+            "ashkelon") hebrew="אשקלון" ;;
+            "netanya") hebrew="נתניה" ;;
+            "herzliya") hebrew="הרצליה" ;;
+            "petah tikva") hebrew="פתח תקווה" ;;
+            "rishon lezion") hebrew="ראשון לציון" ;;
+            "holon") hebrew="חולון" ;;
+            "bat yam") hebrew="בת ים" ;;
+            "bnei brak") hebrew="בני ברק" ;;
+            "rehovot") hebrew="רחובות" ;;
+            "kfar saba") hebrew="כפר סבא" ;;
+            "ra'anana"|"raanana") hebrew="רעננה" ;;
+            "modiin") hebrew="מודיעין" ;;
+            "eilat") hebrew="אילת" ;;
+            "nazareth") hebrew="נצרת" ;;
+            "acre"|"akko") hebrew="עכו" ;;
+            "tiberias") hebrew="טבריה" ;;
+            "sderot") hebrew="שדרות" ;;
+            "kiryat shmona") hebrew="קריית שמונה" ;;
+            "nahariya") hebrew="נהריה" ;;
+            "lod") hebrew="לוד" ;;
+            "ramla") hebrew="רמלה" ;;
+            "givatayim") hebrew="גבעתיים" ;;
+            "hod hasharon") hebrew="הוד השרון" ;;
+        esac
+        city_terms+="${filter}"$'\n'"${hebrew}"$'\n'
+    done
+}
+
+# Filter alert cities based on RED_ALERT_CITIES config
 # Args: $1=cities_en (newline-sep), $2=cities_he (newline-sep)
-# Reads: RED_ALERT_MODE, RED_ALERT_CITIES globals
+# Reads: RED_ALERT_MODE, RED_ALERT_CITIES, city_terms globals
 # Outputs: filtered city list on stdout
 filter_alert_cities() {
-    local all_cities_en="$1"
-    local all_cities_he="$2"
-    local all_cities
-    if [[ -n "$all_cities_en" ]]; then all_cities="$all_cities_en"; else all_cities="$all_cities_he"; fi
+    # If cities_en is missing, Hebrew cities are both display and match source
+    local all_cities="${1:-$2}"
 
     # No filtering if mode=all or no filter set
     if [[ "$RED_ALERT_MODE" == "all" ]] || [[ -z "$RED_ALERT_CITIES" ]]; then
@@ -599,90 +644,43 @@ filter_alert_cities() {
         return
     fi
 
-    local filtered=""
-    local city_filters
-    IFS=',' read -ra city_filters <<< "$RED_ALERT_CITIES"
-    local city_en_arr=() city_he_arr=()
-    while IFS= read -r c; do [[ -n "$c" ]] && city_en_arr+=("$c"); done <<< "$all_cities_en"
-    while IFS= read -r c; do [[ -n "$c" ]] && city_he_arr+=("$c"); done <<< "$all_cities_he"
-    # Fallback: if cities_en is missing, iterate Hebrew cities as both display and match source
-    if [[ ${#city_en_arr[@]} -eq 0 ]] && [[ ${#city_he_arr[@]} -gt 0 ]]; then
-        city_en_arr=("${city_he_arr[@]}")
-    fi
-
-    local i city city_he filter hebrew city_lower
-    for i in "${!city_en_arr[@]}"; do
-        city="${city_en_arr[$i]}"
-        city_he="${city_he_arr[$i]:-}"
-        [[ -z "$city" ]] && continue
-        for filter in "${city_filters[@]}"; do
-            filter=$(echo "$filter" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
-            [[ -z "$filter" ]] && continue
-            # Map English filter to Hebrew for cross-language matching
-            hebrew=""
-            case "$filter" in
-                "tel aviv") hebrew="תל אביב" ;;
-                "ramat gan") hebrew="רמת גן" ;;
-                "jerusalem") hebrew="ירושלים" ;;
-                "haifa") hebrew="חיפה" ;;
-                "beer sheva"|"beersheba"|"beersheva") hebrew="באר שבע" ;;
-                "ashdod") hebrew="אשדוד" ;;
-                "ashkelon") hebrew="אשקלון" ;;
-                "netanya") hebrew="נתניה" ;;
-                "herzliya") hebrew="הרצליה" ;;
-                "petah tikva") hebrew="פתח תקווה" ;;
-                "rishon lezion") hebrew="ראשון לציון" ;;
-                "holon") hebrew="חולון" ;;
-                "bat yam") hebrew="בת ים" ;;
-                "bnei brak") hebrew="בני ברק" ;;
-                "rehovot") hebrew="רחובות" ;;
-                "kfar saba") hebrew="כפר סבא" ;;
-                "ra'anana"|"raanana") hebrew="רעננה" ;;
-                "modiin") hebrew="מודיעין" ;;
-                "eilat") hebrew="אילת" ;;
-                "nazareth") hebrew="נצרת" ;;
-                "acre"|"akko") hebrew="עכו" ;;
-                "tiberias") hebrew="טבריה" ;;
-                "sderot") hebrew="שדרות" ;;
-                "kiryat shmona") hebrew="קריית שמונה" ;;
-                "nahariya") hebrew="נהריה" ;;
-                "lod") hebrew="לוד" ;;
-                "ramla") hebrew="רמלה" ;;
-                "givatayim") hebrew="גבעתיים" ;;
-                "hod hasharon") hebrew="הוד השרון" ;;
-            esac
-            # Check Hebrew mapped match
-            if [[ -n "$hebrew" ]] && [[ -n "$city_he" ]] && [[ "$city_he" == *"$hebrew"* ]]; then
-                filtered="${filtered}${city}"$'\n'; break
-            fi
-            # Check Hebrew filter directly
-            if [[ -n "$city_he" ]] && [[ "$city_he" == *"$filter"* ]]; then
-                filtered="${filtered}${city}"$'\n'; break
-            fi
-            # Fuzzy English match
-            city_lower=$(echo "$city" | tr '[:upper:]' '[:lower:]')
-            if [[ "$city_lower" == *"$filter"* ]] || [[ "$city" == *"$filter"* ]]; then
-                filtered="${filtered}${city}"$'\n'; break
-            fi
-        done
-    done
-    echo "$filtered" | sed '/^$/d'
+    # One awk pass over three lists, split by a control character that cleaned
+    # names cannot contain: names to show, the same in lower case, Hebrew names.
+    # Terms come from the environment and index() is literal, so no name or
+    # filter can act as a pattern or as code. Bytes (C locale) keep UTF-8 whole.
+    {
+        printf '%s\n\036\n' "$all_cities"
+        printf '%s\n' "$all_cities" | tr '[:upper:]' '[:lower:]'
+        printf '\036\n%s\n' "$2"
+    } | CITY_TERMS="$city_terms" LC_ALL=C awk '
+        $0 == "\036" { part++; next }
+        $0 == "" { next }
+        part == 0 { city[++cities] = $0; next }
+        part == 1 { lower[++lowers] = $0; next }
+        { hebrew[++hebrews] = $0 }
+        END {
+            n = split(ENVIRON["CITY_TERMS"], term, "\n")
+            for (i = 1; i <= cities; i++)
+                for (t = 1; t < n; t += 2)
+                    if ((term[t+1] != "" && index(hebrew[i], term[t+1])) ||
+                        index(hebrew[i], term[t]) || index(lower[i], term[t]) ||
+                        index(city[i], term[t])) { print city[i]; break }
+        }'
 }
 
 # Get icon and label for alert category
 _alert_icon_label() {
     case "$1" in
         1)   echo "🚀"; echo "MISSILES" ;;
-        2)   echo "✈️";  echo "AIRCRAFT" ;;
+        2|8|10) echo "⚠️"; echo "ALERT" ;;
         3)   echo "🌍"; echo "EARTHQUAKE" ;;
-        4)   echo "🌊"; echo "TSUNAMI" ;;
-        5)   echo "☢️";  echo "RADIOLOGICAL" ;;
+        4)   echo "☢️"; echo "RADIOLOGICAL" ;;
+        5)   echo "🌊"; echo "TSUNAMI" ;;
         6)   echo "✈️";  echo "UAV" ;;
-        7)   echo "🔫"; echo "INFILTRATION" ;;
-        8|9|11|12) echo "⚠️"; echo "ALERT" ;;
-        13)  echo "✅"; echo "ALL CLEAR" ;;
+        7)   echo "⚠️"; echo "HAZARDOUS MATERIALS" ;;
+        13|infiltration) echo "🔫"; echo "INFILTRATION" ;;
         14)  echo "⚠️";  echo "PRE-ALERT" ;;
-        101|102|103|104|105|106|107)
+        101|102|103|104|105|106|107|110|113)
              echo "🔔"; echo "DRILL" ;;
         *)   echo "⚠️";  echo "ALERT" ;;
     esac
@@ -890,124 +888,160 @@ _amq_launch_alive() {
 alert_segment=""
 if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
     # Touch heartbeat so daemon knows a statusline is active
-    mkdir -p "$HOME/.local/state/claude-pulse" 2>/dev/null
-    touch "$HOME/.local/state/claude-pulse/heartbeat" 2>/dev/null
+    _state_dir="${RED_ALERT_STATE_DIR:-$HOME/.local/state/claude-pulse}"
+    mkdir -p "$_state_dir" 2>/dev/null
+    touch "$_state_dir/heartbeat" 2>/dev/null
 
     # Read alert state
-    _alert_state_file="${RED_ALERT_STATE_FILE:-$HOME/.local/state/claude-pulse/red_alert_state.json}"
+    _alert_state_file="${RED_ALERT_STATE_FILE:-$_state_dir/red_alert_state.json}"
     if [[ -f "$_alert_state_file" ]]; then
-        alert_data=$(cat "$_alert_state_file" 2>/dev/null)
         now=$(date +%s)
+        # Older daemons stored names as received. Clean them like the daemon
+        # does now, so each stays on one line without terminal controls.
+        _clean_city='tostring | gsub("[[:cntrl:]]"; " ") | gsub("^\\s+|\\s+$"; "")'
+        [[ "$RED_ALERT_MODE" == "all" ]] || prepare_city_terms
+        # Evaluate overlapping threats independently, including their own cities.
+        # Bash reads a pipe byte by byte, which is slow for a large alert, so use
+        # here-strings for whole rows. An empty one still gives one empty line.
+        while IFS= read -r alert_data; do
+            [[ -n "$alert_data" ]] || continue
+            previous_segment="$alert_segment"
+            alert_segment=""
 
-        # Extract all main alert fields in one jq call
-        IFS=$'\x1f' read -r main_cat main_last_seen main_cleared main_first_seen \
-            main_display_until main_alert_id _pre_alert_json < <(
-            echo "$alert_data" | jq -j '[
-                .cat // "", .last_seen_unix // 0, .cleared_unix // 0,
-                .first_seen_unix // 0, .display_until_unix // 0,
-                .alert_id // "", (.pre_alert // null | tostring)
-            ] | join("\u001f")' 2>/dev/null
-        )
-
-        # Evaluate main alert state
-        main_state=$(evaluate_alert "$main_cat" "$main_display_until" "$main_first_seen" "$main_last_seen" "$now")
-
-        # Extract pre_alert fields in one jq call (if exists)
-        pre_cat="" pre_display_until="0" pre_first_seen="0" pre_last_seen="0" pre_alert_id=""
-        if [[ -n "$_pre_alert_json" ]] && [[ "$_pre_alert_json" != "null" ]]; then
-            IFS=$'\x1f' read -r pre_cat pre_display_until pre_first_seen pre_last_seen pre_alert_id < <(
-                echo "$_pre_alert_json" | jq -j '[
-                    .cat // "", .display_until_unix // 0, .first_seen_unix // 0,
-                    .last_seen_unix // 0, .alert_id // ""
+            # Extract all main alert fields in one jq call
+            IFS=$'\x1f' read -r main_cat main_last_seen main_cleared main_first_seen \
+                main_display_until main_alert_id _pre_alert_json <<< "$(
+                echo "$alert_data" | jq -j '[
+                    .cat // "", .last_seen_unix // 0, .cleared_unix // 0,
+                    .first_seen_unix // 0, .display_until_unix // 0,
+                    .alert_id // "", (.pre_alert // null | tostring)
                 ] | join("\u001f")' 2>/dev/null
-            )
-        fi
+            )"
 
-        # Evaluate pre_alert state
-        pre_state=$(evaluate_alert "$pre_cat" "$pre_display_until" "$pre_first_seen" "$pre_last_seen" "$now")
+            # Evaluate main alert state
+            main_state=$(evaluate_alert "$main_cat" "$main_display_until" "$main_first_seen" "$main_last_seen" "$now")
 
-        # Extract cities for main alert (1 jq call)
-        main_cities_en=$(echo "$alert_data" | jq -r '.cities_en[]?' 2>/dev/null)
-        main_cities_he=$(echo "$alert_data" | jq -r '.cities[]?' 2>/dev/null)
-
-        # Filter cities for main alert
-        main_filtered=$(filter_alert_cities "$main_cities_en" "$main_cities_he")
-
-        # Extract and filter cities for pre_alert (1 jq call, only if needed)
-        pre_filtered=""
-        if [[ "$pre_state" != "expired" ]] && [[ -n "$_pre_alert_json" ]] && [[ "$_pre_alert_json" != "null" ]]; then
-            pre_cities_en=$(echo "$_pre_alert_json" | jq -r '.cities_en[]?' 2>/dev/null)
-            pre_cities_he=$(echo "$_pre_alert_json" | jq -r '.cities[]?' 2>/dev/null)
-            pre_filtered=$(filter_alert_cities "$pre_cities_en" "$pre_cities_he")
-        fi
-
-        # Winner selection matrix:
-        # 1. Main active + city-specific cat + matching cities → red banner
-        # 2. Pre active + matching cities → yellow banner
-        # 3. Main active + global cat (13 all-clear) → green text
-        # 4. Main active + global cat (14 pre-alert) → yellow text
-        # 5. Main recent + matching cities → red "Recent" text
-        # 6. Else → daemon status only
-        winner="" winner_cat="" winner_filtered="" winner_first_seen="" winner_alert_id=""
-        winner_state=""
-
-        if [[ "$main_state" == "active" ]] && [[ -n "$main_filtered" ]] && [[ "$main_cat" != "13" ]] && [[ "$main_cat" != "14" ]]; then
-            winner="main"; winner_cat="$main_cat"; winner_filtered="$main_filtered"
-            winner_first_seen="$main_first_seen"; winner_alert_id="$main_alert_id"; winner_state="active"
-        elif [[ "$pre_state" == "active" ]] && [[ -n "$pre_filtered" ]]; then
-            winner="pre"; winner_cat="$pre_cat"; winner_filtered="$pre_filtered"
-            winner_first_seen="$pre_first_seen"; winner_alert_id="$pre_alert_id"; winner_state="active"
-        elif [[ "$main_state" == "active" ]] && [[ "$main_cat" == "13" ]]; then
-            winner="main"; winner_cat="$main_cat"; winner_filtered=""
-            winner_first_seen="$main_first_seen"; winner_alert_id="$main_alert_id"; winner_state="active"
-        elif [[ "$main_state" == "active" ]] && [[ "$main_cat" == "14" ]]; then
-            winner="main"; winner_cat="$main_cat"; winner_filtered=""
-            winner_first_seen="$main_first_seen"; winner_alert_id="$main_alert_id"; winner_state="active"
-        elif [[ "$main_state" == "recent" ]] && [[ -n "$main_filtered" ]]; then
-            winner="main"; winner_cat="$main_cat"; winner_filtered="$main_filtered"
-            winner_first_seen="$main_first_seen"; winner_alert_id="$main_alert_id"; winner_state="recent"
-        fi
-
-        # Render winner
-        if [[ -n "$winner" ]]; then
-            icon_label=$(_alert_icon_label "$winner_cat")
-            alert_icon=$(echo "$icon_label" | head -1)
-            alert_label=$(echo "$icon_label" | tail -1)
-
-            # Check if this is a mock/test alert
-            alert_test_prefix=""
-            if [[ "$winner_alert_id" == mock_* ]]; then
-                alert_test_prefix="TEST "
+            # Extract pre_alert fields in one jq call (if exists)
+            pre_cat="" pre_display_until="0" pre_first_seen="0" pre_last_seen="0" pre_alert_id=""
+            if [[ -n "$_pre_alert_json" ]] && [[ "$_pre_alert_json" != "null" ]]; then
+                IFS=$'\x1f' read -r pre_cat pre_display_until pre_first_seen pre_last_seen pre_alert_id < <(
+                    echo "$_pre_alert_json" | jq -j '[
+                        .cat // "", .display_until_unix // 0, .first_seen_unix // 0,
+                        .last_seen_unix // 0, .alert_id // ""
+                    ] | join("\u001f")' 2>/dev/null
+                )
             fi
 
-            if [[ "$winner_state" == "active" ]]; then
-                # All clear: green text
-                if [[ "$winner_cat" == "13" ]]; then
-                    alert_segment="\n${C_GREEN}${alert_icon} ${alert_test_prefix}All clear${reset}"
-                # Pre-alert: yellow background
-                elif [[ "$winner_cat" == "14" ]]; then
-                    alert_segment="\n${C_YELLOW_BG}${alert_icon} ${alert_test_prefix}Pre-alert — be prepared${reset}"
-                else
-                    city_count=$(echo "$winner_filtered" | grep -c .)
-                    if [[ "$city_count" -le 3 ]]; then
-                        city_display=$(echo "$winner_filtered" | tr '\n' '·' | sed 's/·$//;s/·/ · /g')
-                        if [[ -n "$city_display" ]]; then
-                            alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label} · ${city_display}${reset}"
-                        else
-                            alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label}${reset}"
-                        fi
-                    else
-                        cycle_index=$(( (now / 2) % city_count ))
-                        cycling_city=$(echo "$winner_filtered" | sed -n "$((cycle_index + 1))p")
-                        alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label} · ${city_count} cities · ${cycling_city}${reset}"
+            # Evaluate pre_alert state
+            pre_state=$(evaluate_alert "$pre_cat" "$pre_display_until" "$pre_first_seen" "$pre_last_seen" "$now")
+
+            # Extract cities for main alert (1 jq call)
+            main_cities_en=$(echo "$alert_data" | jq -r ".cities_en[]? | $_clean_city" 2>/dev/null)
+            main_cities_he=$(echo "$alert_data" | jq -r ".cities[]? | $_clean_city" 2>/dev/null)
+
+            # Filter cities for main alert
+            main_filtered=$(filter_alert_cities "$main_cities_en" "$main_cities_he")
+
+            # Extract and filter cities for pre_alert (1 jq call, only if needed)
+            pre_filtered=""
+            if [[ "$pre_state" != "expired" ]] && [[ -n "$_pre_alert_json" ]] && [[ "$_pre_alert_json" != "null" ]]; then
+                pre_cities_en=$(echo "$_pre_alert_json" | jq -r ".cities_en[]? | $_clean_city" 2>/dev/null)
+                pre_cities_he=$(echo "$_pre_alert_json" | jq -r ".cities[]? | $_clean_city" 2>/dev/null)
+                pre_filtered=$(filter_alert_cities "$pre_cities_en" "$pre_cities_he")
+            fi
+
+            # Winner selection matrix:
+            # 1. Main active + city-specific cat + matching cities → red banner
+            # 2. Active pre-alert, local or without a city list → yellow banner
+            # 3. Main active pre-alert → yellow banner
+            # 4. Main recent + matching cities → red "Recent" text
+            # 5. Else → daemon status only
+            winner="" winner_cat="" winner_filtered="" winner_first_seen="" winner_alert_id=""
+            winner_state=""
+
+            if [[ "$main_state" == active && "$main_cat" != 14 ]] &&
+               [[ -n "$main_filtered" || ( -z "$main_cities_en" && -z "$main_cities_he" ) ]]; then
+                winner="main"; winner_cat="$main_cat"; winner_filtered="$main_filtered"
+                winner_first_seen="$main_first_seen"; winner_alert_id="$main_alert_id"; winner_state="active"
+            elif [[ "$pre_state" == active ]] &&
+                 [[ -n "$pre_filtered" || ( -z "$pre_cities_en" && -z "$pre_cities_he" ) ]]; then
+                winner="pre"; winner_cat="$pre_cat"; winner_filtered="$pre_filtered"
+                winner_first_seen="$pre_first_seen"; winner_alert_id="$pre_alert_id"; winner_state="active"
+            elif [[ "$main_state" == "active" ]] && [[ "$main_cat" == "14" ]]; then
+                winner="main"; winner_cat="$main_cat"; winner_filtered=""
+                winner_first_seen="$main_first_seen"; winner_alert_id="$main_alert_id"; winner_state="active"
+            elif [[ "$main_state" == "recent" ]] && [[ -n "$main_filtered" ]]; then
+                winner="main"; winner_cat="$main_cat"; winner_filtered="$main_filtered"
+                winner_first_seen="$main_first_seen"; winner_alert_id="$main_alert_id"; winner_state="recent"
+            fi
+
+            # Render winner
+            if [[ -n "$winner" ]]; then
+                icon_label=$(_alert_icon_label "$winner_cat")
+                alert_icon=$(echo "$icon_label" | head -1)
+                alert_label=$(echo "$icon_label" | tail -1)
+
+                _title_source="$alert_data"
+                [[ "$winner" == pre ]] && _title_source="$_pre_alert_json"
+                _title=$(printf '%s' "$_title_source" | jq -r '.title // "" | gsub("[[:cntrl:]]"; " ")' 2>/dev/null)
+                # Only these titles announce alerts to come. Older daemons also
+                # used 14 for instructions already in force.
+                _advance=false
+                case "$winner_cat:$_title" in
+                    1[04]:"בדקות הקרובות צפויות להתקבל התרעות באזורים הבאים:"|\
+                    1[04]:"בדקות הקרובות צפויות להתקבל התרעות באזורך"|\
+                    1[04]:"התרעה מוקדמת") _advance=true ;;
+                    14:*) alert_label=ALERT ;;
+                esac
+                # Unknown types need the title even in compact mode. Otherwise
+                # keep the city list readable when the terminal is narrow.
+                _show_title=false
+                if [[ "$alert_label" == ALERT ]]; then
+                    _show_title=true
+                elif [[ "$density" == regular || "$density" == heavy ]]; then
+                    _needed=$(( ${#alert_label} + ${#winner_filtered} + ${#_title} + 18 ))
+                    if [[ ! "$COLUMNS" =~ ^[0-9]+$ ]] || (( _needed <= 10#$COLUMNS )); then
+                        _show_title=true
                     fi
                 fi
-            elif [[ "$winner_state" == "recent" ]]; then
-                city_preview=$(echo "$winner_filtered" | head -2 | tr '\n' ',' | sed 's/,$//' | sed 's/,/ · /g')
-                mins_ago=$(( (now - winner_first_seen) / 60 ))
-                alert_segment="\n${C_RED}🔴 Recent: ${alert_icon} ${alert_label} · ${city_preview} · ${mins_ago}m ago${reset}"
+                if [[ "$_show_title" == true && -n "$_title" ]]; then
+                    alert_label+=" · $_title"
+                fi
+
+                # Check if this is a mock/test alert
+                alert_test_prefix=""
+                if [[ "$winner_alert_id" == mock_* ]]; then
+                    alert_test_prefix="TEST "
+                fi
+
+                if [[ "$winner_state" == "active" ]]; then
+                    if [[ "$_advance" == true ]]; then
+                        alert_segment="\n${C_YELLOW_BG}${alert_icon} ${alert_test_prefix}Pre-alert — be prepared${_title:+ · $_title}${reset}"
+                    else
+                        city_count=$(echo "$winner_filtered" | grep -c .)
+                        if [[ "$city_count" -le 3 ]]; then
+                            city_display=$(printf '%s\n' "$winner_filtered" | awk 'NF {printf "%s%s", sep, $0; sep=" · "}')
+                            if [[ -n "$city_display" ]]; then
+                                alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label} · ${city_display}${reset}"
+                            else
+                                alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label}${reset}"
+                            fi
+                        else
+                            cycle_index=$(( (now / 2) % city_count ))
+                            cycling_city=$(echo "$winner_filtered" | sed -n "$((cycle_index + 1))p")
+                            alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label} · ${city_count} cities · ${cycling_city}${reset}"
+                        fi
+                    fi
+                elif [[ "$winner_state" == "recent" ]]; then
+                    city_preview=$(echo "$winner_filtered" | head -2 | tr '\n' ',' | sed 's/,$//' | sed 's/,/ · /g')
+                    mins_ago=$(( (now - winner_first_seen) / 60 ))
+                    alert_segment="\n${C_RED}🔴 Recent: ${alert_icon} ${alert_label} · ${city_preview} · ${mins_ago}m ago${reset}"
+                fi
             fi
-        fi
+            if [[ -n "$previous_segment" ]]; then
+                alert_segment="${previous_segment}${alert_segment:+ · ${alert_segment#\\n}}"
+            fi
+        done <<< "$(jq -c --argjson now "$now" 'del(.concurrent), (.concurrent[]? | select(.display_until_unix >= $now))' "$_alert_state_file" 2>/dev/null)"
     fi
 fi
 
@@ -1045,9 +1079,9 @@ fi
 
 # Alert status indicator (READ-ONLY — no launchctl/kill from statusline)
 alert_indicator=""
+_feed_notice=""
 if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
-    _pid_file="${RED_ALERT_PID_FILE:-$HOME/.local/state/claude-pulse/red_alert_daemon.pid}"
-    _state_dir="${RED_ALERT_STATE_DIR:-$HOME/.local/state/claude-pulse}"
+    _pid_file="${RED_ALERT_PID_FILE:-$_state_dir/red_alert_daemon.pid}"
     _ver_file="${_state_dir}/daemon_version"
     _expected_ver=$(sed -n '2s/.*v\([0-9.]*\).*/\1/p' "$HOME/.claude/red-alert-daemon.sh" 2>/dev/null)
     _restart_request="${_state_dir}/daemon_restart_requested"
@@ -1056,13 +1090,30 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
         _daemon_count=$(pgrep -f "red-alert-daemon" 2>/dev/null | wc -l | tr -d ' ')
         _debug_suffix=" (${_daemon_count})"
     fi
-    if [[ -f "$_pid_file" ]] && kill -0 "$(cat "$_pid_file" 2>/dev/null)" 2>/dev/null; then
+    _daemon_pid=$(cat "$_pid_file" 2>/dev/null)
+    if [[ "$_daemon_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$_daemon_pid" 2>/dev/null; then
+        # Only a recent successful poll by this process can show green. An
+        # older daemon has no feed_status, even if its PID file is still live.
+        _feed_notice="Alerts feed stale"
+        if read -r _feed_pid _feed_time _feed_state 2>/dev/null < "$_state_dir/feed_status" &&
+           [[ "$_feed_pid" == "$_daemon_pid" && "$_feed_time" =~ ^[1-9][0-9]{0,10}$ ]]; then
+            _feed_age=$(( $(date +%s) - _feed_time ))
+            if [[ "$_feed_state" == mock ]]; then
+                _feed_notice="TEST alerts"
+            elif (( _feed_age >= 0 && _feed_age < 30 )); then
+                case "$_feed_state" in
+                    ok) _feed_notice="" ;;
+                    checking) _feed_notice="Checking alerts feed" ;;
+                esac
+            fi
+        fi
         _running_ver=$(cat "$_ver_file" 2>/dev/null)
         if [[ -n "$_expected_ver" ]] && [[ -n "$_running_ver" ]] && [[ "$_running_ver" != "$_expected_ver" ]]; then
+            [[ -n "$_feed_notice" ]] || _feed_notice="Alerts daemon outdated"
             # Version mismatch — drop restart marker for SessionStart hook to pick up
             echo "$_expected_ver" > "$_restart_request" 2>/dev/null
             if [[ "$density" == "minimal" ]]; then
-                alert_indicator="${C_YELLOW}🟡${_debug_suffix}${reset}"
+                alert_indicator=""
             else
                 _restart_hint="restart manually"
                 if [[ "$OSTYPE" == darwin* ]]; then
@@ -1070,7 +1121,7 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
                 fi
                 alert_indicator="${C_YELLOW}🟡 Daemon v${_running_ver} (${_restart_hint})${_debug_suffix}${reset}"
             fi
-        elif [[ -z "$alert_segment" ]]; then
+        elif [[ -z "$alert_segment" && -z "$_feed_notice" ]]; then
             if [[ "$density" == "minimal" ]]; then
                 alert_indicator="${C_GREEN}🟢${_debug_suffix}${reset}"
             else
@@ -1086,6 +1137,25 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
             alert_indicator="${C_GRAY}🔕 Alerts daemon not running${_debug_suffix}${reset}"
         fi
     fi
+fi
+
+# A cached warning must stay visible alongside any feed warning.
+if [[ -n "$_feed_notice" ]]; then
+    if [[ -n "$alert_segment" ]]; then
+        alert_segment+=" ${C_YELLOW}🟡 ${_feed_notice}${reset}"
+    else
+        alert_indicator="${alert_indicator:-${C_YELLOW}🟡} ${C_YELLOW}${_feed_notice}${reset}"
+    fi
+fi
+
+if [[ -n "$usage_fallback" ]]; then
+    printf '%s' "$usage_fallback"
+    if [[ -n "$alert_segment" ]]; then
+        printf '\n%s' "${alert_segment#\\n}"
+    elif [[ -n "$alert_indicator" ]]; then
+        printf '\n%s' "$alert_indicator"
+    fi
+    exit 0
 fi
 
 # OTA update badge (read-only — just reads state files written by update.sh)
@@ -1132,7 +1202,7 @@ fi
 # red when the cache says it is over its soft cap, which is an indication only.
 # ".updated" is any common ISO 8601 UTC-or-offset form: fromdateiso8601 alone takes only "YYYY-MM-DDTHH:MM:SSZ", so fractional seconds (JS toISOString) and
 # numeric offsets (Python isoformat, `date -Iseconds`: "+00:00", "+0200") are parsed by hand; anything else reads as epoch 0, which the age check rejects.
-# Hidden while a Red Alert banner is up (alert_segment: active, pre-alert, all clear, recent), so the banner keeps the room and position it had without it.
+# Hidden while a Red Alert banner is up (alert_segment: active, pre-alert, recent), so the banner keeps the room and position it had without it.
 _sp_usd=""
 _sp_over=""
 if [[ -z "$CLAUDE_PULSE_HIDE_SPEND" && -z "$alert_segment" ]]; then
@@ -1276,7 +1346,7 @@ case "$density" in
             fi
         fi
         if [[ -n "$alert_part" ]]; then
-            printf " ${SEP} ${alert_part}"
+            printf " ${SEP} %s" "$alert_part"
         fi
         if [[ -n "$update_badge" ]]; then
             printf " ${SEP} ${update_badge}"
@@ -1302,14 +1372,14 @@ case "$density" in
                 printf "%s${rate_fable_color}Fable:%2d%%${reset}" "$_rate_sep" "$rate_fable_int"
             fi
             if [[ -n "$alert_part" ]]; then
-                printf "  ${alert_part}"
+                printf "  %s" "$alert_part"
             fi
             if [[ -n "$update_badge" ]]; then
                 printf "  ${update_badge}"
             fi
         elif [[ -n "$alert_part" ]] || [[ -n "$update_badge" ]]; then
             printf "\n "
-            [[ -n "$alert_part" ]] && printf " ${alert_part}"
+            [[ -n "$alert_part" ]] && printf " %s" "$alert_part"
             [[ -n "$update_badge" ]] && printf "  ${update_badge}"
         fi
         ;;
@@ -1335,7 +1405,7 @@ case "$density" in
             fi
             printf "${cost_part}"
             if [[ -n "$alert_part" ]]; then
-                printf " · ${alert_part}"
+                printf " · %s" "$alert_part"
             fi
             if [[ -n "$update_badge" ]]; then
                 printf " · ${update_badge}"
@@ -1351,7 +1421,7 @@ case "$density" in
                 [[ -n "$_line2" ]] && _line2="${_line2} · "
                 _line2="${_line2}${update_badge}"
             fi
-            printf "\n${_line2}"
+            printf '\n%s' "$_line2"
         fi
         ;;
     taboola)
@@ -1488,6 +1558,8 @@ case "$density" in
         _tb_alert=""
         if [[ -n "$alert_segment" ]]; then
             _tb_alert="${alert_segment#\\n}"
+        elif [[ -n "$_feed_notice" ]]; then
+            _tb_alert="${T_YEL}🟡 ${_feed_notice}${T_RST}"
         elif [[ -n "$alert_indicator" ]]; then
             if   [[ "$alert_indicator" == *"🔕"* ]]; then _tb_alert="${T_DIM}🔕${T_RST}"
             elif [[ "$alert_indicator" == *"🟡"* ]]; then _tb_alert="${T_YEL}🟡${T_RST}"

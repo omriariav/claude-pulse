@@ -4,6 +4,11 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $scriptPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'claude-pulse.ps1'
 $engine = (Get-Process -Id $PID).Path
 $watch = [char]0x23F1
+# Keep this test script ASCII for Windows PowerShell. Read the actual Hebrew fixture.
+$flashTitles = (Get-Content (Join-Path $PSScriptRoot 'cat10-titles.json') -Raw -Encoding UTF8 | ConvertFrom-Json).flash
+$hebrewTitle = $flashTitles[0]
+$advanceTitle = $flashTitles[11]
+$hebrewCity = -join [char[]](0x05DE, 0x05D8, 0x05D5, 0x05DC, 0x05D4)
 
 function Test-StatusLine {
     param($Density, $Fields, [string[]]$Want, [string[]]$Absent, $Hide = '', $Width = 120)
@@ -50,6 +55,64 @@ function Test-StatusLine {
         'CLAUDE_PULSE_HIDE_DURATION','CLAUDE_PULSE_DEBUG_RATE_LIMITS','CLAUDE_PULSE_DEBUG_RATE_LIMITS_FILE') {
         $envs.Remove($key)
     }
+    if ($Fields -like 'alert-*') {
+        $envs['RED_ALERT_MODE'] = 'all'
+        $envs['RED_ALERT_STATE_DIR'] = $root
+        $row = @{ cat = $Fields.Substring(6); title = 'Original title'; cities = @('Fixture')
+                  cleared_unix = $now - 25; last_seen_unix = $now - 25; display_until_unix = 0 }
+        if ($row.cat -eq 'hebrew') {
+            $row.cat = '10'
+            $row.title = $hebrewTitle
+        }
+        if ($row.cat -eq 'advance') {
+            $row.cat = '14'
+            $row.title = $advanceTitle
+        }
+        if ($row.cat -eq 'extended') {
+            $row.cat = '14'
+            $row.title = "$advanceTitle extra"
+        }
+        if ($row.cat -in 'paired','untranslated') {
+            $envs['RED_ALERT_MODE'] = 'normal'
+            $envs['RED_ALERT_CITIES'] = $hebrewCity
+            $row.cities = @('Elsewhere', $hebrewCity)
+            if ($row.cat -eq 'paired') { $row.cities_en = @('Other', 'Metula') }
+            $row.cat = '1'
+        }
+        if ($row.cat -eq 'control') {
+            $row.cat = '1'
+            $row.cities = @("Haifa$([char]27)[2KWest", "Tel$([char]10)Aviv")
+        }
+        if ($row.cat -eq 'outage') {
+            $row.cat = '13'
+            Set-Content (Join-Path $root 'red_alert_daemon.pid') "$PID" -Encoding ascii
+            Set-Content (Join-Path $root 'feed_status') "$PID $($now - 60) ok" -Encoding ascii
+        }
+        if ($row.cat -eq 'nested') {
+            $row.cat = '1'
+            $envs['RED_ALERT_MODE'] = 'normal'
+            $envs['RED_ALERT_CITIES'] = 'Haifa'
+            $row.pre_alert = @{cat = '14'; title = 'Fixture notice'; cities = @(); display_until_unix = $now + 60}
+        }
+        if ($row.cat -eq 'startup') {
+            $row.cat = '13'
+            $payload.Remove('context_window')
+        }
+        if ($row.cat -eq 'infiltration') {
+            $row.concurrent = @(@{cat = '1'; cities = @('Second'); display_until_unix = $now + 60})
+        }
+        if ($row.cat -eq '999') { $row.cities = @() }
+        # Match the daemon's BOM-less UTF-8 state even in Windows PowerShell 5.1.
+        [IO.File]::WriteAllText((Join-Path $root 'red_alert_state.json'), ($row | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+    }
+    if ($Fields -like 'feed-*') {
+        $envs['RED_ALERT_MODE'] = 'all'
+        $envs['RED_ALERT_STATE_DIR'] = $root
+        Set-Content (Join-Path $root 'red_alert_daemon.pid') "$PID" -Encoding ascii
+        $stamp = if ($Fields -eq 'feed-ok') { $now } else { $now - 31 }
+        $mode = if ($Fields -eq 'feed-mock') { 'mock' } else { 'ok' }
+        Set-Content (Join-Path $root 'feed_status') "$PID $stamp $mode" -Encoding ascii
+    }
     if ($Hide) { $envs["CLAUDE_PULSE_HIDE_$Hide"] = '1' }
     if ($Fields -eq 'debug') {
         $envs['CLAUDE_PULSE_DEBUG_RATE_LIMITS'] = '1'
@@ -86,9 +149,35 @@ function Test-StatusLine {
 
 try {
     [void][IO.Directory]::CreateDirectory((Join-Path $root 'fixture'))
+    $labels = @{
+        '1' = 'MISSILES'; '2' = 'ALERT'; '3' = 'EARTHQUAKE'; '4' = 'RADIOLOGICAL'
+        '5' = 'TSUNAMI'; '6' = 'UAV'; '7' = 'HAZARDOUS MATERIALS'; '8' = 'ALERT'
+        '10' = 'ALERT'; '14' = 'ALERT'; '999' = 'ALERT'
+    }
+    foreach ($drill in (101..107) + @(110,113)) { $labels["$drill"] = 'DRILL' }
+    foreach ($cat in $labels.Keys) {
+        $absent = @('ALL CLEAR')
+        if ($cat -eq '14') { $absent += 'PRE-ALERT' }
+        Test-StatusLine 'heavy' "alert-$cat" @($labels[$cat], 'Original title') $absent
+    }
+    Test-StatusLine 'minimal' 'alert-hebrew' @($hebrewTitle) @('PRE-ALERT','ALL CLEAR')
+    Test-StatusLine 'minimal' 'alert-advance' @("PRE-ALERT $([char]0xB7) $advanceTitle") @('ALL CLEAR')
+    Test-StatusLine 'minimal' 'alert-extended' @("ALERT $([char]0xB7) $advanceTitle extra") @('PRE-ALERT','ALL CLEAR')
+    Test-StatusLine 'minimal' 'alert-paired' @("MISSILES $([char]0xB7) Metula") @('Other','Elsewhere')
+    Test-StatusLine 'minimal' 'alert-untranslated' @("MISSILES $([char]0xB7) $hebrewCity") @('Elsewhere')
+    Test-StatusLine 'heavy' 'alert-nested' @('Fixture notice') @('MISSILES','daemon ON','PRE-ALERT')
+    Test-StatusLine 'heavy' 'alert-startup' @('Transcript not found','INFILTRATION') @('ALL CLEAR')
+    Test-StatusLine 'heavy' 'alert-infiltration' @('INFILTRATION','MISSILES','Second') @('ALL CLEAR')
     $five = '5h:82% (1h20m)'
     $seven = '7d:50% (2d4h)'
     foreach ($density in 'minimal','regular','heavy','taboola') {
+        Test-StatusLine $density 'alert-outage' @('INFILTRATION','Alerts feed stale') @('ALL CLEAR','daemon ON')
+        Test-StatusLine $density 'alert-13' @('INFILTRATION') @('ALL CLEAR')
+        Test-StatusLine $density 'alert-control' @("Haifa [2KWest $([char]0xB7) Tel Aviv") @("$([char]27)[2K")
+        Remove-Item (Join-Path $root 'red_alert_state.json')
+        Test-StatusLine $density 'feed-stale' @('Alerts feed stale') @('daemon ON')
+        Test-StatusLine $density 'feed-mock' @('TEST alerts') @('feed','daemon ON')
+        Test-StatusLine $density 'feed-ok' @([char]::ConvertFromUtf32(0x1F7E2)) @('feed stale')
         $compact = $density -in @('minimal','taboola')
         $time = if ($compact) { '1h23m' } else { "$watch 1h23m" }
         $absent = @()

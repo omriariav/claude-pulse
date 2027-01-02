@@ -1,5 +1,5 @@
 #!/bin/bash
-# red-alert-daemon.sh v3.7.1: Background daemon for Pikud HaOref alert monitoring
+# red-alert-daemon.sh v3.8.0: Background daemon for Pikud HaOref alert monitoring
 # Polls the official alert API every 2 seconds and writes state to disk
 # Supports: normal mode (API), all mode (API, no filter), mock mode (offline testing)
 
@@ -9,14 +9,15 @@ STATE_FILE="${STATE_DIR}/red_alert_state.json"
 PID_FILE="${STATE_DIR}/red_alert_daemon.pid"
 LOG_FILE="${STATE_DIR}/red_alert_daemon.log"
 VERSION_FILE="${STATE_DIR}/daemon_version"
+FEED_FILE="${STATE_DIR}/feed_status"
 DAEMON_VERSION=$(sed -n '2s/.*v\([0-9.]*\).*/\1/p' "$0" 2>/dev/null)
 POLL_INTERVAL="${RED_ALERT_POLL_INTERVAL:-2}"
-API_URL="https://www.oref.org.il/warningMessages/alert/alerts.json"
+API_URL="https://www.oref.org.il/warningMessages/alert/Alerts.json"
 
 # Mock data for testing (cycles through these)
 MOCK_SCENARIOS=(
     '{"cat":"1","title":"ירי רקטות וטילים","data":["תל אביב - מרכז העיר","רמת גן - מערב"]}'
-    '{"cat":"2","title":"חדירת כלי טיס עוין","data":["חיפה - כרמל","חיפה - מפרץ"]}'
+    '{"cat":"6","title":"חדירת כלי טיס עוין","data":["חיפה - כרמל","חיפה - מפרץ"]}'
     '{}'
     '{"cat":"3","title":"רעידת אדמה","data":["אילת"]}'
     '{"cat":"1","title":"ירי רקטות וטילים","data":["אשדוד","אשקלון","באר שבע","נתניה","הרצליה"]}'
@@ -50,186 +51,164 @@ write_state() {
     mv -f "$tmp_file" "$STATE_FILE"
 }
 
-# Detect Pikud HaOref resolution titles ("threat removed/ended/cancelled/ruled out")
-# These arrive under cat=14 (or cat=10) and mean the OPPOSITE of "be prepared".
+# Exact stand-down titles only. The same generic update can be a warning,
+# and a longer message can include new instructions after an ending.
+# Source: https://www.oref.org.il/alerts/alertsTranslation.json, matrixCatId 10.
+# Only the 34 update titles absent from flash (tests/cat10-titles.json).
 is_resolution_title() {
     local title="$1"
-    [[ "$title" =~ (הוסר|הוסרה|הוסרו|הסתיים|הסתיימה|הסתיימו|בוטל|בוטלה|בוטלו|נשלל|נשללה|נשללו|אין\ חשש) ]]
+    title=${title#"${title%%[![:space:]]*}"}
+    title=${title%"${title##*[![:space:]]}"}
+    case "$title" in
+        "אירוע במרכז למחקר גרעיני - אין הנחיות לציבור") return 0 ;;
+        "אירוע במרכז למחקר גרעיני בשורק  – ניתן לצאת ממבנים") return 0 ;;
+        "אירוע בקריה למחקר גרעיני - אין הנחיות לציבור") return 0 ;;
+        "אירוע בקריה למחקר גרעיני - ניתן לחזור לבתים") return 0 ;;
+        "אירוע בקריה למחקר גרעיני בנגב  – ניתן לצאת ממבנים") return 0 ;;
+        "אירוע חדירת מחבלים הסתיים") return 0 ;;
+        "אירוע חומרים מסוכנים - הסכנה באזורכם חלפה") return 0 ;;
+        "אירוע כלי טיס עוין הסתיים") return 0 ;;
+        "בעקבות רעידת האדמה - הנחיות לחזרה למבנים") return 0 ;;
+        "האירוע הסתיים") return 0 ;;
+        "הוסר החשש לחדירת מחבלים") return 0 ;;
+        "הסרת אזהרת צונמי") return 0 ;;
+        "הסתיים אירוע חדירת מחבלים - ניתן לצאת מהבתים") return 0 ;;
+        "הצופרים חזרו לפעול") return 0 ;;
+        "התרעה על צונמי  - ניתן לחזור לשגרה") return 0 ;;
+        "התרעה על רעידת אדמה - ניתן לחזור לשגרה") return 0 ;;
+        "התרעת שווא על רעידת אדמה") return 0 ;;
+        "חדירת כלי טיס עוין - האירוע הסתיים") return 0 ;;
+        "חדירת מחבלים -  החשש הוסר") return 0 ;;
+        "חומרים מסוכנים - האירוע הסתיים") return 0 ;;
+        "ירי רקטות וטילים -  האירוע הסתיים") return 0 ;;
+        "מערך הצופרים חזר לפעול") return 0 ;;
+        "ניתן לצאת מהמרחב המוגן") return 0 ;;
+        "ניתן לצאת מהמרחב המוגן אך יש להישאר בקרבתו") return 0 ;;
+        "סיום אירוע במרכז למחקר גרעיני בשורק") return 0 ;;
+        "סיום אירוע בקרייה למחקר גרעיני בנגב") return 0 ;;
+        "סיום אירוע חומרים מסוכנים") return 0 ;;
+        "סיום אירוע סכנת פיצוץ והדף") return 0 ;;
+        "סיום שהייה במרחב המוגן") return 0 ;;
+        "סיום שהייה בסמוך למרחב המוגן") return 0 ;;
+        "סיום שהייה בסמיכות למרחב המוגן") return 0 ;;
+        "סכנת פיצוץ והדף חזק - ניתן לצאת מהמרחב המוגן") return 0 ;;
+        "רעידת אדמה - הנחיות חזרה למבנים") return 0 ;;
+        "שלילת סכנת חומרים מסוכנים") return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Live cat is the matrix ID, not the category ID used by the history API.
+# 14 is our legacy pre-alert state. Never persist a live 13 verbatim in cat:
+# older clients would render it as a green all-clear instead of a red warning.
+handle_alert() {
+    local id="$1" cat="$2" title="$3" cities="$4" seen="$5" cities_en sound="" unknown=false
+    case "$cat" in
+        10|14)
+            if is_resolution_title "$title"; then
+                log "RESOLUTION cat=$cat title=$title id=$id"
+                return
+            fi
+            sound=pre_alert
+            # Reserve pre-alert wording for announcements of alerts to come.
+            # Other flashes carry their own instructions, even in compact mode.
+            case "$title" in
+                "בדקות הקרובות צפויות להתקבל התרעות באזורים הבאים:"|\
+                "בדקות הקרובות צפויות להתקבל התרעות באזורך"|\
+                "התרעה מוקדמת") cat=14 ;;
+                *) cat=10 ;;
+            esac
+            ;;
+        13) cat=infiltration; sound=infiltration ;;
+        1) sound=missile ;;
+        2) sound=category2 ;;
+        6) sound=uav ;;
+        3|4|5|7|8|101|102|103|104|105|106|107|110|113) ;;
+        *)
+            if is_resolution_title "$title"; then
+                log "RESOLUTION Unknown category: $cat title=$title id=$id"
+                return
+            fi
+            log "Unknown category: $cat title=$title id=$id"
+            unknown=true
+            ;;
+    esac
+    if [[ "$unknown" == false ]]; then
+        log "ALERT cat=$2 title=$title id=$id cities=$cities"
+    fi
+    cities_en=$(translate_cities "$cities")
+    write_state "$(build_state "$id" "$cat" "$title" "$cities" "$cities_en" "$seen" 0)"
+    if [[ -n "$sound" ]] && cities_match_filter "$cities" "$cities_en"; then
+        case "$sound" in
+            pre_alert) play_sound pre_alert "$SOUND_DIR/early.m4a" "$id" ;;
+            missile|category2|uav|infiltration) play_sound "$sound" "$SOUND_DIR/go.m4a" "$id" ;;
+        esac
+    fi
 }
 
 # Build state JSON safely using jq (handles quotes/escapes in API data)
 build_state() {
     local id="$1" cat="$2" title="$3" cities="$4" cities_en="$5" last_seen="$6" cleared="$7"
-    # Determine first_seen: keep existing if same alert, otherwise use last_seen
-    local first_seen="$last_seen"
-    if [[ -f "$STATE_FILE" ]]; then
-        local prev_id prev_first
-        prev_id=$(jq -r '.alert_id // ""' "$STATE_FILE" 2>/dev/null)
-        prev_first=$(jq -r '.first_seen_unix // 0' "$STATE_FILE" 2>/dev/null)
-        if [[ "$prev_id" == "$id" ]] && [[ "$prev_first" != "0" ]] && [[ "$prev_first" != "null" ]]; then
-            first_seen="$prev_first"
-            # Preserve accumulated cities from prior merges (re-poll of same ID must not lose them)
-            local _prev_du _now_main
-            _prev_du=$(jq -r '.display_until_unix // 0' "$STATE_FILE" 2>/dev/null)
-            _now_main=$(date +%s)
-            if [[ "$_prev_du" != "0" ]] && (( _prev_du >= _now_main )); then
-                cities=$(jq -s '.[0] + .[1] | unique' <(echo "$cities") <(jq '.cities // []' "$STATE_FILE") 2>/dev/null)
-                cities_en=$(jq -s '.[0] + .[1] | unique' <(echo "$cities_en") <(jq '.cities_en // []' "$STATE_FILE") 2>/dev/null)
-            fi
-        fi
+    # Flatten the previous snapshot before merging. A wave may match the
+    # primary alert, an earlier concurrent alert, or a nested pre-alert.
+    local previous=""
+    if [[ -s "$STATE_FILE" ]]; then
+        previous=$(jq -c 'select(type == "object")' "$STATE_FILE" 2>/dev/null) || previous=""
     fi
-    # Display until: max(last_seen + 60, first_seen + 180) for active alerts
-    local display_until=0
-    if [[ "$cleared" == "0" ]] && [[ -n "$cat" ]] && [[ "$cat" != "" ]]; then
-        local opt1=$(( last_seen + 60 ))
-        local opt2=$(( first_seen + 180 ))
-        display_until=$(( opt1 > opt2 ? opt1 : opt2 ))
-    fi
-    # Merge cities with existing main alert if same category and TTL still active
-    # Different alert waves for different areas should accumulate, not replace
-    if [[ -f "$STATE_FILE" ]] && [[ "$cleared" == "0" ]] && [[ -n "$cat" ]]; then
-        local prev_cat prev_du
-        prev_cat=$(jq -r '.cat // ""' "$STATE_FILE" 2>/dev/null)
-        prev_du=$(jq -r '.display_until_unix // 0' "$STATE_FILE" 2>/dev/null)
-        local now_merge
-        now_merge=$(date +%s)
-        if [[ "$prev_cat" == "$cat" ]] && [[ "$prev_id" != "$id" ]] && [[ "$prev_du" != "0" ]] && (( prev_du > now_merge )); then
-            cities=$(jq -s '.[0] + .[1] | unique' <(echo "$cities") <(jq '.cities // []' "$STATE_FILE") 2>/dev/null)
-            cities_en=$(jq -s '.[0] + .[1] | unique' <(echo "$cities_en") <(jq '.cities_en // []' "$STATE_FILE") 2>/dev/null)
-            # Keep earlier first_seen for longer display window
-            if [[ "$prev_first" != "0" ]] && [[ "$prev_first" != "null" ]] && (( prev_first < first_seen )); then
-                first_seen="$prev_first"
-            fi
-            # Recalculate display_until with merged first_seen
-            opt2=$(( first_seen + 180 ))
-            display_until=$(( opt1 > opt2 ? opt1 : opt2 ))
-            # Keep later display_until
-            if (( prev_du > display_until )); then
-                display_until="$prev_du"
-            fi
-            log "ALERT MERGE: combined ${id} with existing ${prev_id} (cat=${cat})"
-        fi
-    fi
-    # Handle pre_alert coexistence:
-    # - Missile/UAV (1/2/6) overwriting pre-alert → save pre-alert in pre_alert field
-    # - Pre-alert arriving while missile is active → store in pre_alert, keep missile as main
-    local pre_alert="null"
-    if [[ -f "$STATE_FILE" ]]; then
-        local prev_cat
-        prev_cat=$(jq -r '.cat // ""' "$STATE_FILE" 2>/dev/null)
-        if [[ "$cat" == "14" ]] && [[ "$prev_cat" =~ ^(1|2|6)$ ]]; then
-            # Pre-alert arriving while missile/UAV is main → don't overwrite, store as pre_alert
-            # Preserve first_seen if same pre-alert ID already stored
-            local pre_first_seen="$first_seen"
-            local existing_pre_id
-            existing_pre_id=$(jq -r '.pre_alert.alert_id // ""' "$STATE_FILE" 2>/dev/null)
-            if [[ "$existing_pre_id" == "$id" ]]; then
-                local existing_pre_first existing_pre_du_early
-                existing_pre_first=$(jq -r '.pre_alert.first_seen_unix // 0' "$STATE_FILE" 2>/dev/null)
-                existing_pre_du_early=$(jq -r '.pre_alert.display_until_unix // 0' "$STATE_FILE" 2>/dev/null)
-                if [[ "$existing_pre_first" != "0" ]] && [[ "$existing_pre_first" != "null" ]]; then
-                    pre_first_seen="$existing_pre_first"
-                fi
-                # Preserve accumulated cities from prior merges (re-poll of same ID must not lose them)
-                local _now_early
-                _now_early=$(date +%s)
-                if [[ "$existing_pre_du_early" != "0" ]] && (( existing_pre_du_early >= _now_early )); then
-                    cities=$(jq -s '.[0] + .[1] | unique' <(echo "$cities") <(jq -c '.pre_alert.cities // []' "$STATE_FILE") 2>/dev/null)
-                    cities_en=$(jq -s '.[0] + .[1] | unique' <(echo "$cities_en") <(jq -c '.pre_alert.cities_en // []' "$STATE_FILE") 2>/dev/null)
-                fi
-            fi
-            local pre_display_until
-            local p_opt1=$(( last_seen + 60 ))
-            local p_opt2=$(( pre_first_seen + 180 ))
-            pre_display_until=$(( p_opt1 > p_opt2 ? p_opt1 : p_opt2 ))
-            # Merge with existing pre_alert if its TTL is still active (different areas accumulate)
-            local merged_cities="$cities"
-            local merged_cities_en="$cities_en"
-            local existing_pre_du
-            existing_pre_du=$(jq -r '.pre_alert.display_until_unix // 0' "$STATE_FILE" 2>/dev/null)
-            local now_merge
-            now_merge=$(date +%s)
-            if [[ "$existing_pre_du" != "0" ]] && (( existing_pre_du > now_merge )) && [[ "$existing_pre_id" != "$id" ]]; then
-                # Existing pre_alert still active and different ID — merge cities (union)
-                merged_cities=$(jq -s '.[0] + .[1] | unique' <(echo "$cities") <(jq '.pre_alert.cities // []' "$STATE_FILE") 2>/dev/null)
-                merged_cities_en=$(jq -s '.[0] + .[1] | unique' <(echo "$cities_en") <(jq '.pre_alert.cities_en // []' "$STATE_FILE") 2>/dev/null)
-                # Keep earlier first_seen for longer display
-                local existing_pre_fs
-                existing_pre_fs=$(jq -r '.pre_alert.first_seen_unix // 0' "$STATE_FILE" 2>/dev/null)
-                if [[ "$existing_pre_fs" != "0" ]] && (( existing_pre_fs < pre_first_seen )); then
-                    pre_first_seen="$existing_pre_fs"
-                    p_opt2=$(( pre_first_seen + 180 ))
-                    pre_display_until=$(( p_opt1 > p_opt2 ? p_opt1 : p_opt2 ))
-                fi
-                # Keep later display_until
-                if (( existing_pre_du > pre_display_until )); then
-                    pre_display_until="$existing_pre_du"
-                fi
-                log "PRE-ALERT MERGE: combined ${id} with existing ${existing_pre_id}"
-            fi
-            local pre_obj
-            pre_obj=$(jq -n --arg id "$id" --arg cat "$cat" --arg title "$title" \
-                --argjson cities "$merged_cities" --argjson cities_en "$merged_cities_en" \
-                --argjson last_seen "$last_seen" --argjson first_seen "$pre_first_seen" \
-                --argjson display_until "$pre_display_until" \
-                '{alert_id:$id,cat:$cat,title:$title,cities:$cities,cities_en:$cities_en,last_seen_unix:$last_seen,first_seen_unix:$first_seen,display_until_unix:$display_until}')
-            jq --argjson pa "$pre_obj" '.pre_alert = $pa' "$STATE_FILE"
-            return
-        elif [[ "$prev_cat" == "14" ]] && [[ "$cat" == "14" ]] && [[ "$prev_id" != "$id" ]]; then
-            # New pre-alert replacing existing pre-alert with different ID → merge cities if TTL active
-            local prev_du
-            prev_du=$(jq -r '.display_until_unix // 0' "$STATE_FILE" 2>/dev/null)
-            local now_merge
-            now_merge=$(date +%s)
-            if [[ "$prev_du" != "0" ]] && (( prev_du > now_merge )); then
-                cities=$(jq -s '.[0] + .[1] | unique' <(echo "$cities") <(jq '.cities // []' "$STATE_FILE") 2>/dev/null)
-                cities_en=$(jq -s '.[0] + .[1] | unique' <(echo "$cities_en") <(jq '.cities_en // []' "$STATE_FILE") 2>/dev/null)
-                # Keep earlier first_seen
-                if [[ "$prev_first" != "0" ]] && (( prev_first < first_seen )); then
-                    first_seen="$prev_first"
-                fi
-                # Keep later display_until
-                if (( prev_du > display_until )); then
-                    display_until="$prev_du"
-                fi
-                log "PRE-ALERT MERGE (main): combined ${id} with existing ${prev_id}"
-            fi
-        elif [[ "$prev_cat" == "14" ]] && [[ "$cat" =~ ^(1|2|6)$ ]]; then
-            # Missile/UAV overwriting pre-alert → preserve pre-alert
-            pre_alert=$(jq -c '{alert_id,cat,title,cities,cities_en,last_seen_unix,first_seen_unix,display_until_unix}' "$STATE_FILE" 2>/dev/null)
-        else
-            # Carry forward pre_alert if its own TTL is still active, regardless of main cat
-            local existing_pre
-            existing_pre=$(jq -c '.pre_alert // null' "$STATE_FILE" 2>/dev/null)
-            if [[ -n "$existing_pre" ]] && [[ "$existing_pre" != "null" ]]; then
-                local existing_pre_du now_cf
-                existing_pre_du=$(echo "$existing_pre" | jq -r '.display_until_unix // 0' 2>/dev/null)
-                now_cf=$(date +%s)
-                if [[ "$existing_pre_du" != "0" ]] && (( existing_pre_du >= now_cf )); then
-                    pre_alert="$existing_pre"
-                fi
-            fi
-        fi
-    fi
-    jq -n --arg id "$id" --arg cat "$cat" --arg title "$title" \
+    [[ -n "$previous" ]] || previous='{}'
+    jq --arg id "$id" --arg cat "$cat" --arg title "$title" \
         --argjson cities "$cities" --argjson cities_en "$cities_en" \
-        --argjson last_seen "$last_seen" --argjson cleared "$cleared" \
-        --argjson first_seen "$first_seen" --argjson display_until "$display_until" \
-        --argjson pre_alert "$pre_alert" \
-        '{alert_id:$id,cat:$cat,title:$title,cities:$cities,cities_en:$cities_en,last_seen_unix:$last_seen,cleared_unix:$cleared,first_seen_unix:$first_seen,display_until_unix:$display_until,pre_alert:$pre_alert}'
+        --argjson seen "$last_seen" --argjson cleared "$cleared" '
+        def active:
+            (del(.concurrent, .pre_alert), .pre_alert, .concurrent[]?)
+            | select(.cat and .cat != "" and .display_until_unix >= $seen)
+            | if .cat == "13" then .cat = "infiltration" | .live_cat = "13" else . end;
+        # A warning without a city list must stay visible outside a later
+        # local wave. A shared or missing alert ID never joins two categories.
+        def same_wave:
+            .cat == $cat and (($cat != "10" and $cat != "unknown") or .title == $title)
+            and ((.cities | length == 0) == ($cities | length == 0));
+        # Merge each city with its own translation. Two lists sorted apart would
+        # pair a name with another city, and the filter would show the wrong one.
+        def pairs($he; $en): [range($he | length) | {he:$he[.], en:($en[.] // $he[.])}];
+        def updated($prior):
+            (pairs($cities; $cities_en) + pairs($prior.cities // []; $prior.cities_en // [])
+             | if $prior then unique_by(.he) else . end) as $merged |
+            ([$seen, ($prior.first_seen_unix | select(. > 0))] | min) as $first |
+            {alert_id:$id, cat:$cat, title:$title, last_seen_unix:$seen,
+             cleared_unix:$cleared, first_seen_unix:$first,
+             cities:($merged | map(.he)), cities_en:($merged | map(.en)),
+             display_until_unix:([($seen + 60), ($first + 180), ($prior.display_until_unix // 0)] | max)}
+            | if $cat == "infiltration" then .live_cat = "13" else . end;
+        if $cleared != 0 or $cat == "" then
+            updated(null) | .display_until_unix = 0 | .pre_alert = null
+        else
+            [active] as $old |
+            updated($old | map(select(same_wave)) | first) as $new |
+            ([$new] + ($old | map(select(same_wave | not)))) as $all |
+            # Keep the newest main warning first for older statuslines.
+            ($all | map(select(.cat != "14"))) as $warnings |
+            ($all | map(select(.cat == "14"))) as $early |
+            if ($warnings | length) > 0 then
+                $warnings[0] + {pre_alert:$early[0], concurrent:($warnings[1:] + $early[1:])}
+            else
+                $early[0] + {pre_alert:null, concurrent:$early[1:]}
+            end
+            | if .concurrent == [] then del(.concurrent) else . end
+        end' <<< "$previous"
 }
 
 # Play alert sound with per-class cooldown (non-blocking)
-# Args: $1=sound_class ("missile" or "pre_alert"), $2=sound_file, $3=alert_id
+# Args: $1=sound_class (one per threat type), $2=sound_file, $3=alert_id
 play_sound() {
     local sound_class="$1"
     local sound_file="$2"
     local current_alert_id="$3"
     if [[ "$RED_ALERT_SOUND" == "off" ]]; then return; fi
-    # Per-class cooldown: missiles 60s, pre-alerts 120s
+    # Each urgent type has its own 60s cooldown. Pre-alerts keep 120s.
     local cooldown
     case "$sound_class" in
-        missile)   cooldown="${RED_ALERT_SOUND_COOLDOWN_MISSILE:-60}" ;;
+        missile|category2|uav|infiltration) cooldown="${RED_ALERT_SOUND_COOLDOWN_MISSILE:-60}" ;;
         pre_alert) cooldown="${RED_ALERT_SOUND_COOLDOWN_PRE:-120}" ;;
         *)         cooldown="${RED_ALERT_SOUND_COOLDOWN:-60}" ;;
     esac
@@ -265,18 +244,21 @@ translate_cities() {
         echo "$cities_json"
         return
     fi
-    # For each Hebrew city, find the matching English label
+    # Each city is looked up on its own. One without a label keeps its Hebrew
+    # name, so the list stays complete and in the order of the Hebrew one.
+    # A zone that is not listed ("City - Zone") takes the label of its city,
+    # but only when exactly one listed name fits before a " - ".
     jq -c --slurpfile districts "$DISTRICTS_FILE" '
-        [.[] | . as $city |
-            ($districts[0] | map(select(.label_he == $city)) | .[0].label // null) as $exact |
-            if $exact then $exact
-            else
-                ($districts[0] | map(select(.label_he != null and ($city | tostring | contains(.label_he)))) | .[0].label // null) as $partial |
-                if $partial then $partial
-                else $city
-                end
-            end
-        ]
+        (reduce ($districts[0][] | objects) as $d ({};
+            if ($d.label_he | type) == "string" and ($d.label | type) == "string"
+                and $d.label != "" and (has($d.label_he) | not)
+            then .[$d.label_he] = $d.label else . end)) as $label |
+        map(. as $city | if type != "string" then . else
+            $label[$city] // (
+                ($city | split(" - ")) as $part |
+                [range(1; $part | length) | $label[$part[:.] | join(" - ")] // empty] |
+                if length == 1 then .[0] else $city end)
+        end)
     ' <<< "$cities_json" 2>/dev/null || echo "$cities_json"
 }
 
@@ -290,6 +272,7 @@ cities_match_filter() {
     if [[ "$RED_ALERT_MODE" == "all" ]] || [[ -z "$RED_ALERT_CITIES" ]]; then
         return 0
     fi
+    local filters filter hebrew terms=""
     IFS=',' read -ra filters <<< "$RED_ALERT_CITIES"
     for filter in "${filters[@]}"; do
         filter=$(echo "$filter" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
@@ -327,24 +310,92 @@ cities_match_filter() {
             "givatayim") hebrew="גבעתיים" ;;
             "hod hasharon") hebrew="הוד השרון" ;;
         esac
-        # Check against English city names
-        while IFS= read -r city; do
-            [[ -z "$city" ]] && continue
-            city_lower=$(echo "$city" | tr '[:upper:]' '[:lower:]')
-            if [[ "$city_lower" == *"$filter"* ]]; then
-                return 0
-            fi
-        done <<< "$(echo "$cities_en" | jq -r '.[]?' 2>/dev/null)"
-        # Check against Hebrew city names (mapped or direct)
-        while IFS= read -r city; do
-            [[ -z "$city" ]] && continue
-            if [[ -n "$hebrew" ]] && [[ "$city" == *"$hebrew"* ]]; then
-                return 0
-            fi
-            if [[ "$city" == *"$filter"* ]]; then
-                return 0
-            fi
-        done <<< "$(echo "$cities_he" | jq -r '.[]?' 2>/dev/null)"
+        terms+="${filter}"$'\n'"${hebrew}"$'\n'
+    done
+    [[ -n "$terms" ]] || return 1
+    # One awk pass: English names in lower case, a control character that no
+    # cleaned name contains, then Hebrew names. Terms come from the environment
+    # and index() is literal, so no name or filter acts as a pattern or code.
+    {
+        echo "$cities_en" | jq -r '.[]?' 2>/dev/null | tr '[:upper:]' '[:lower:]'
+        printf '\036\n'
+        echo "$cities_he" | jq -r '.[]?' 2>/dev/null
+    } | CITY_TERMS="$terms" LC_ALL=C awk '
+        BEGIN { n = split(ENVIRON["CITY_TERMS"], term, "\n") }
+        $0 == "\036" { hebrew = 1; next }
+        !found && $0 != "" {
+            for (t = 1; t < n; t += 2)
+                if (index($0, term[t]) ||
+                    (hebrew && term[t+1] != "" && index($0, term[t+1]))) { found = 1; break }
+        }
+        END { exit !found }'
+}
+
+# Keep the feed clock separate from the last alert and the statusline heartbeat.
+# A previous process's success must never make a newly started daemon look ready.
+write_feed_status() {
+    local tmp
+    tmp=$(mktemp "${FEED_FILE}.XXXXXX") || return 1
+    if ! { printf '%s %s %s\n' "$$" "$1" "$2" > "$tmp" &&
+           [[ ! -d "$FEED_FILE" ]] && mv -f "$tmp" "$FEED_FILE"; }; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+# curl resolves relative Location values for redirect_url. Check the destination
+# BEFORE the next request. -q disables ~/.curlrc (including implicit -L).
+read_feed() {
+    local url="$API_URL" result meta body remaining hop deadline=$((SECONDS + 5))
+    for ((hop = 0; hop <= 3; hop++)); do
+        remaining=$((deadline - SECONDS))
+        (( remaining > 0 )) || return 1
+        result=$(set -o pipefail
+            curl -q -s --globoff --proto '=https' --max-time "$remaining" \
+                -H "Referer: https://www.oref.org.il/" \
+                -H "User-Agent: Mozilla/5.0" -H "Cache-Control: no-cache" \
+                -w $'\n%{http_code} %{redirect_url}' "$url" |
+                LC_ALL=C tr -d '\000') || return 1
+        meta=${result##*$'\n'}
+        case "${meta%% *}" in
+            301|302|303|307|308)
+                url=${meta#* }
+                [[ "$url" == https://www.oref.org.il/* ]] || return 1
+                ;;
+            200)
+                body=${result%$'\n'*}
+                body=${body#$'\xef\xbb\xbf'}
+                # Quiet 200s can be entirely empty, including after BOM removal.
+                # Bash 3.2 copies the whole string for each global substitution.
+                # Check for one non-whitespace byte instead, even on large alerts.
+                if [[ "$body" != *[!$' \t\r\n']* ]]; then
+                    return 0
+                fi
+                # Accept one alert or a list. Keep readable alerts and cities
+                # even when another entry is malformed. Emit one compact row
+                # per alert, with no raw control characters in terminal text.
+                printf '%s' "$body" | jq -cse '
+                    def clean: gsub("[[:cntrl:]]"; " ") | gsub("^\\s+|\\s+$"; "");
+                    if length != 1 then error("invalid feed") else .[0] end |
+                    if . == [] or . == {} then {}
+                    else
+                        [if type == "array" then .[] else . end
+                         | select(type == "object")
+                         | .cat |= (if type == "number" or type == "string" then tostring | clean else "" end)
+                         | .title |= (if type == "string" then clean else "" end)
+                         | .id |= ((. // "") | tostring | clean)
+                         | .data |= [if type == "array" then .[] else . end
+                                     | strings | clean | select(length > 0)]
+                         | select(.cat != "" or .title != "" or .data != [])
+                         # Without a number it is a warning of an unknown type, but
+                         # only if it names a city. An error page has a title too.
+                         | if .cat == "" and .data != [] then .cat = "unknown" else . end]
+                        | if all(.[]; .cat == "") then error("no readable alert") else .[] end
+                    end' 2>/dev/null
+                return $?
+                ;;
+            *) return 1 ;;
+        esac
     done
     return 1
 }
@@ -383,6 +434,9 @@ fi
 
 # We hold the lock — write PID immediately (inside lock dir + state dir)
 echo $$ > "$LOCK_PID"
+feed_mode=checking
+[[ "$RED_ALERT_MODE" == mock ]] && feed_mode=mock
+write_feed_status "$(date +%s)" "$feed_mode" 2>/dev/null || log "Cannot initialize feed status"
 echo $$ > "$PID_FILE"
 [[ -n "$DAEMON_VERSION" ]] && echo "$DAEMON_VERSION" > "$VERSION_FILE"
 log "Daemon started (PID $$, v${DAEMON_VERSION:-unknown}, mode=${RED_ALERT_MODE:-normal})"
@@ -395,10 +449,9 @@ DAEMON_START_TIME=$(date +%s)
 PGREP_MISS_COUNT=0
 PGREP_MISS_THRESHOLD=3
 
-# API failure tracking — exponential backoff, daemon never dies
-# Tiers: 1-10 = 2s, 11+ = 10s (capped so main loop liveness checks run)
-# First valid JSON response resets to normal 2s polling
-API_FAIL_COUNT=0
+# Log transitions only. Keep polling at the normal cadence through outages.
+feed_failed=false
+status_write_failed=false
 
 # Touch heartbeat on startup to prevent immediate exit from stale file
 touch "$HEARTBEAT_FILE" 2>/dev/null
@@ -451,131 +504,48 @@ while true; do
             cat_val=$(echo "$mock_data" | jq -r '.cat // ""')
             title=$(echo "$mock_data" | jq -r '.title // ""')
             cities=$(echo "$mock_data" | jq -c '.data // []')
-            cities_en=$(translate_cities "$cities")
-            write_state "$(build_state "$alert_id" "$cat_val" "$title" "$cities" "$cities_en" "$now" 0)"
-            # Play sound only if cities match user's filter
-            if cities_match_filter "$cities" "$cities_en"; then
-                case "$cat_val" in
-                    14) play_sound "pre_alert" "$SOUND_DIR/early.m4a" "$alert_id" ;;
-                    1|2|6) play_sound "missile" "$SOUND_DIR/go.m4a" "$alert_id" ;;
-                esac
-            fi
+            handle_alert "$alert_id" "$cat_val" "$title" "$cities" "$now"
         fi
 
         sleep "${RED_ALERT_MOCK_INTERVAL:-10}"
         continue
     fi
 
-    # Normal/all mode: poll the API
-    response=$(curl -s --max-time 5 \
-        -H "Referer: https://www.oref.org.il/" \
-        -H "User-Agent: Mozilla/5.0" \
-        -H "Cache-Control: no-cache" \
-        "$API_URL" 2>/dev/null)
-
-    # Strip UTF-8 BOM and null bytes
-    response=$(echo "$response" | sed 's/^\xEF\xBB\xBF//' | tr -d '\0')
-
-    # Track consecutive failures — only empty response or invalid JSON counts as failure
-    # Valid JSON (even without .cat) means the API is reachable — reset counter
-    _is_failure=false
-    if [[ -z "$response" ]] || ! echo "$response" | jq empty 2>/dev/null; then
-        _is_failure=true
-    else
-        # Valid JSON response — API is reachable, reset backoff
-        API_FAIL_COUNT=0
-    fi
-
-    if [[ "$_is_failure" == "true" ]]; then
-        ((API_FAIL_COUNT++))
-        # Exponential backoff — daemon stays alive, self-heals on network recovery
-        # Sleep here then continue to top of main loop where liveness checks run
-        if (( API_FAIL_COUNT <= 10 )); then
-            sleep "$POLL_INTERVAL"
-        elif (( API_FAIL_COUNT <= 20 )); then
-            sleep 10
-        elif (( API_FAIL_COUNT <= 30 )); then
-            sleep 10  # cap at 10s per iteration; 30 iterations ≈ 5 min total
-        else
-            if (( API_FAIL_COUNT == 31 )); then
-                log "API unreachable, entering slow backoff (will resume on network recovery)"
-            fi
-            sleep 10  # stay at 10s — main loop liveness checks run every iteration
+    if ! response=$(read_feed); then
+        if [[ "$feed_failed" == false ]]; then
+            log "Alert feed read failed, retrying"
+            feed_failed=true
         fi
-        continue
-    fi
-
-    # Check if response has alert data
-    cat_val=$(echo "$response" | jq -r '.cat // ""' 2>/dev/null)
-
-    if [[ -z "$cat_val" ]] || [[ "$cat_val" == "null" ]]; then
-        # No active alert — preserve last state but don't update last_seen_unix
         sleep "$POLL_INTERVAL"
         continue
     fi
 
-    # Extract alert fields
-    alert_id=$(echo "$response" | jq -r '.id // ""' 2>/dev/null)
-    title=$(echo "$response" | jq -r '.title // ""' 2>/dev/null)
-    cities=$(echo "$response" | jq -c '[.data[]? | select(. != null and . != "") | gsub("^\\s+|\\s+$"; "")]' 2>/dev/null)
-    [[ -z "$cities" ]] && cities="[]"
-
-    # Handle alert categories
-    case "$cat_val" in
-        13)
-            # All clear
-            log "All clear received (id: $alert_id)"
-            cities_en=$(translate_cities "$cities")
-            write_state "$(build_state "$alert_id" "13" "$title" "$cities" "$cities_en" "$now" "$now")"
-            ;;
-        14)
-            # cat=14 is a junk drawer: forward-looking pre-alerts AND backward-looking
-            # resolutions (e.g., "הוסר החשש", "נשלל החשש"). Resolutions must NOT render
-            # as "be prepared" — match cat=10 "הסתיים" behavior: log only, no state write,
-            # let any prior state expire naturally.
-            if is_resolution_title "$title"; then
-                log "RESOLUTION cat=14 routed=skip title=$title id=$alert_id cities=$cities"
-            else
-                log "Pre-alert received (id: $alert_id)"
-                cities_en=$(translate_cities "$cities")
-                write_state "$(build_state "$alert_id" "14" "$title" "$cities" "$cities_en" "$now" 0)"
-                if cities_match_filter "$cities" "$cities_en"; then
-                    play_sound "pre_alert" "$SOUND_DIR/early.m4a" "$alert_id"
-                fi
-            fi
-            ;;
-        10)
-            # Cat 10 has multiple meanings based on title
-            if is_resolution_title "$title"; then
-                # Event ended/removed/cancelled — log only, let display_until expire naturally
-                # The red banner stops on its own via display_until_unix,
-                # then "Recent" tier shows for up to 5 min from first_seen
-                log "EVENT ENDED cat=$cat_val title=$title id=$alert_id cities=$cities"
-            else
-                # Pre-alert or other warning (e.g., "בדקות הקרובות צפויות להתקבל התרעות")
-                log "PRE-ALERT cat=$cat_val title=$title id=$alert_id cities=$cities"
-                cities_en=$(translate_cities "$cities")
-                write_state "$(build_state "$alert_id" "14" "$title" "$cities" "$cities_en" "$now" 0)"
-                if cities_match_filter "$cities" "$cities_en"; then
-                    play_sound "pre_alert" "$SOUND_DIR/early.m4a" "$alert_id"
-                fi
-            fi
-            ;;
-        1|2|3|4|5|6|7|8|9|11|12|101|102|103|104|105|106|107)
-            # Active alert or drill
-            log "ALERT cat=$cat_val title=$title id=$alert_id cities=$cities"
-            cities_en=$(translate_cities "$cities")
-            write_state "$(build_state "$alert_id" "$cat_val" "$title" "$cities" "$cities_en" "$now" 0)"
-            if cities_match_filter "$cities" "$cities_en"; then
-                case "$cat_val" in
-                    1|2|6) play_sound "missile" "$SOUND_DIR/go.m4a" "$alert_id" ;;
-                esac
-            fi
-            ;;
-        *)
-            log "Unknown category: $cat_val"
-            ;;
-    esac
+    # Sample after curl returns, including when a request spans system sleep.
+    now=$(date +%s)
+    if [[ "$feed_failed" == true ]]; then
+        log "Alert feed recovered"
+        feed_failed=false
+    fi
+    if write_feed_status "$now" ok 2>/dev/null; then
+        status_write_failed=false
+    elif [[ "$status_write_failed" == false ]]; then
+        log "Cannot update feed status"
+        status_write_failed=true
+    fi
+    if [[ -z "$response" || "$response" == "{}" ]]; then
+        sleep "$POLL_INTERVAL"
+        continue
+    fi
+    while IFS= read -r row; do
+        IFS=$'\x1f' read -r alert_id cat_val title cities < <(
+            printf '%s' "$row" | jq -r '[.id, .cat, .title, (.data | tojson)] | join("\u001f")'
+        )
+        if [[ -z "$cat_val" ]]; then
+            log "Skipped entry without category or city: title=$title id=$alert_id"
+            continue
+        fi
+        handle_alert "$alert_id" "$cat_val" "$title" "$cities" "$now"
+    done <<< "$response"
 
     sleep "$POLL_INTERVAL"
 done

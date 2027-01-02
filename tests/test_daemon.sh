@@ -18,13 +18,14 @@ sed "s|STATE_DIR=.*|STATE_DIR=\"$TEST_TMPDIR\"|;
 chmod +x "$patched_daemon"
 
 # test_daemon_starts: launch daemon in mock mode, verify PID file created
-RED_ALERT_MODE=mock RED_ALERT_MOCK_INTERVAL=1 "$patched_daemon" &
+RED_ALERT_SOUND=off RED_ALERT_MODE=mock RED_ALERT_MOCK_INTERVAL=1 "$patched_daemon" &
 daemon_pid=$!
 sleep 2
 
 if [[ -f "$TEST_TMPDIR/daemon.pid" ]]; then
     pid_content=$(cat "$TEST_TMPDIR/daemon.pid")
     assert_equals "$pid_content" "$daemon_pid" "daemon PID file contains correct PID"
+    assert_contains "$(cat "$TEST_TMPDIR/feed_status")" " mock" "mock mode identifies itself"
 else
     echo -e "  ${RED}FAIL${RESET} daemon PID file not created"
     ((FAIL_COUNT++))

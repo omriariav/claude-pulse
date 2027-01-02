@@ -1,0 +1,303 @@
+#!/bin/bash
+# Compare rendering and sound selection against the live matrix IDs, not history IDs.
+source "$(dirname "$0")/helpers.sh"
+setup
+export HOME="$TEST_TMPDIR" RED_ALERT_MODE=all RED_ALERT_SOUND=off
+setup_mock_daemon
+STATE_FILE="$RED_ALERT_STATE_FILE"
+export LOG_FILE="$TEST_TMPDIR/daemon.log"
+export DISTRICTS_FILE="$TEST_TMPDIR/missing"
+export SOUND_DIR="$TEST_TMPDIR"
+
+for func in log write_state is_resolution_title handle_alert build_state translate_cities cities_match_filter; do
+    eval "$(sed -n "/^${func}()/,/^}/p" "$SCRIPT_DIR/red-alert-daemon.sh")"
+done
+# No audio subprocess. Record the requested sound class before cooldown.
+play_sound() { requested="$1"; }
+
+# Source: https://www.oref.org.il/alerts/alertCategories.json (matrix_id).
+while IFS='|' read -r cat label sound; do
+    rm -f "$STATE_FILE"
+    requested=none
+    handle_alert "fixture-$cat" "$cat" "Fixture title" '["Test City"]' "$(date +%s)"
+    output=$(run_pulse)
+    assert_contains "$output" "$label" "live $cat label"
+    assert_contains "$output" "Fixture title" "live $cat title"
+    assert_equals "$requested" "$sound" "live $cat sound"
+    assert_not_contains "$output" "🟢" "live $cat never green"
+done <<'CASES'
+1|MISSILES|missile
+2|ALERT|category2
+3|EARTHQUAKE|none
+4|RADIOLOGICAL|none
+5|TSUNAMI|none
+6|UAV|uav
+7|HAZARDOUS MATERIALS|none
+8|ALERT|none
+10|Fixture title|pre_alert
+13|INFILTRATION|infiltration
+14|Fixture title|pre_alert
+101|DRILL|none
+102|DRILL|none
+103|DRILL|none
+104|DRILL|none
+105|DRILL|none
+106|DRILL|none
+107|DRILL|none
+110|DRILL|none
+113|DRILL|none
+999|ALERT|none
+CASES
+
+rm -f "$STATE_FILE"
+requested=none
+while IFS= read -r title; do
+    handle_alert ended 10 "$title" '["Test City"]' "$(date +%s)"
+done < <(jq -r '(.update - .flash)[]' "$SCRIPT_DIR/tests/cat10-titles.json")
+assert_equals "$requested" none "stand-down messages never request audio"
+assert_contains "$(cat "$LOG_FILE")" "RESOLUTION cat=10 title=האירוע הסתיים" "ending logged with number and title"
+assert_equals "$(test -f "$STATE_FILE" && echo written || echo absent)" absent "no stand-down banner"
+
+handle_alert enter 10 "היכנסו מייד למרחב המוגן" '["Test City"]' "$(date +%s)"
+assert_equals "$(jq -r '.cat' "$STATE_FILE")" 10 "entry instruction is a main alert"
+assert_contains "$(run_pulse)" "היכנסו מייד" "urgent title stays visible"
+assert_equals "$requested" pre_alert "urgent message keeps its sound"
+# Independent expectations for the entire official flash list, in fixture order.
+flash_cases=$(cat <<'FLASH'
+red|איום מלבנון - התקרבו למרחב מוגן
+red|אירוע במרחב המרכז למחקר גרעיני - היכנסו למבנה
+red|אירוע במרחב הקרייה למחקר גרעיני  - היכנסו למבנה
+red|אירוע חדירת מחבלים
+red|אירוע חומרים מסוכנים - המשך הסתגרות במבנה
+red|אירוע חומרים מסוכנים - המשך שהייה במבנה
+red|אירוע צונמי - אין לשוב לחופי הים
+red|אירוע צונמי - הישארו הרחק מחוף הים
+red|אירוע רדיולוגי - הסתגרו במבנה
+red|אירוע רדיולוגי - הסתגרו במבנה!
+yellow|בדקות הקרובות צפויות להתקבל התרעות באזורים הבאים:
+yellow|בדקות הקרובות צפויות להתקבל התרעות באזורך
+red|הגברת המוכנות
+red|הגברת מוכנות
+red|הגברת מוכנות:
+red|היכנסו מיד למרחב המוגן
+red|היכנסו מייד למרחב המוגן
+red|הישמעו להנחיות פיקוד העורף
+red|המשיכו לשהות בסמיכות למרחב המוגן
+red|המשך שהייה במרחב המוגן
+red|המשך שהייה בסמוך למרחב המוגן
+red|הנחיות בעקבות רעידת האדמה
+red|התקרבו למרחב המוגן
+red|התקרבו למרחב מוגן
+red|חדירת מחבלים - אין לצאת מהמרחב המוגן
+red|יציאה ממרחב מוגן ושהייה בסמוך
+red|יש להישמע להנחיות פיקוד העורף
+red|יש להמשיך לשהות במרחב המוגן
+red|יש לשהות בסמיכות למרחב המוגן
+red|סכנת פיצוץ והדף חזק
+red|סכנת פיצוץ והדף חזק - היכנסו מייד למרחב המוגן
+red|סכנת פיצוץ והדף חזק - המשך שהייה במרחב המוגן
+red|סכנת פיצוץ והדף חזק - יש להמשיך לשהות במרחב המוגן
+red|פיקוד העורף מעדכן
+red|רעידת אדמה - הישארו בשטח פתוח
+red|שהו בסמוך למרחב המוגן
+red|שהו בסמוך למרחב מוגן
+red|שהייה בסמיכות למרחב מוגן
+red|שיבושים במערך ההתרעה - יש לשהות במרחב מוגן
+red|שיבושים במערך הצופרים - שהו במרחב המוגן
+red|שיבושים בצופרי פיקוד העורף
+red|שיבושים בצופרים
+FLASH
+)
+assert_equals "$(printf '%s\n' "$flash_cases" | cut -d'|' -f2-)" \
+    "$(jq -r '.flash[]' "$SCRIPT_DIR/tests/cat10-titles.json")" "colour table covers every flash title"
+while IFS='|' read -r expected title; do
+    rm -f "$STATE_FILE"
+    requested=none
+    handle_alert notice 10 "$title" '["Test City"]' "$(date +%s)"
+    output=$(run_pulse)
+    colour=missing
+    case "$output" in
+        *$'\033[41;97m'*) colour=red ;;
+        *$'\033[43;30m'*) colour=yellow ;;
+    esac
+    assert_equals "$colour" "$expected" "flash colour for $title"
+    assert_contains "$output" "$title" "flash title shown verbatim"
+    assert_equals "$requested" pre_alert "flash keeps its sound"
+done <<< "$flash_cases
+red|Unknown flash
+red|בדקות הקרובות צפויות להתקבל התרעות — extra instructions"
+# State left by older daemons: 3.7.1 stored every flash as 14, an unreleased
+# 3.8.0 build added "advisory". Main, nested and recent must follow the same rule.
+title="יש להמשיך לשהות במרחב המוגן"
+now=$(date +%s)
+seen="\"cities\":[\"Test City\"],\"last_seen_unix\":$now,\"first_seen_unix\":$now"
+active="$seen,\"display_until_unix\":$((now+120))"
+for density in minimal regular heavy taboola; do
+    for state in \
+        "{\"cat\":\"10\",\"advisory\":true,\"title\":\"$title\",$active}" \
+        "{\"cat\":\"14\",\"title\":\"$title\",$active}" \
+        "{\"cat\":\"1\",\"last_seen_unix\":0,\"pre_alert\":{\"cat\":\"14\",\"title\":\"$title\",$active}}"; do
+        printf '%s' "$state" > "$STATE_FILE"
+        output=$(run_pulse "" "$density")
+        assert_contains "$output" $'\033[41;97m'"⚠️ ALERT · $title" "$density stored instruction is red"
+        assert_not_contains "$output" $'\033[43;30m' "$density stored instruction is not yellow"
+    done
+    printf '%s' "{\"cat\":\"1\",\"last_seen_unix\":0,\"pre_alert\":{\"cat\":\"14\",\"title\":\"התרעה מוקדמת\",$active}}" > "$STATE_FILE"
+    assert_contains "$(run_pulse "" "$density")" $'\033[43;30m'"⚠️ Pre-alert" "$density nested advance notice stays yellow"
+    printf '%s' "{\"cat\":\"14\",\"title\":\"$title\",$seen,\"display_until_unix\":$((now-1))}" > "$STATE_FILE"
+    assert_contains "$(run_pulse "" "$density")" "Recent: ⚠️ ALERT · $title" "$density recent instruction keeps its title"
+done
+printf '%s' "{\"cat\":\"14\",\"title\":\"התרעה מוקדמת\",$seen,\"display_until_unix\":$((now-1))}" > "$STATE_FILE"
+assert_contains "$(run_pulse)" "Recent: ⚠️ PRE-ALERT" "recent advance notice keeps its label"
+rm -f "$STATE_FILE"
+handle_alert future 10 "בדקות הקרובות צפויות להתקבל התרעות באזורך" '["Test City"]' "$(date +%s)"
+assert_equals "$(jq -r '.cat' "$STATE_FILE")" 14 "future warning stored as pre-alert"
+assert_equals "$requested" pre_alert "future warning keeps its sound"
+assert_contains "$(run_pulse)" "Pre-alert" "future warning uses pre-alert label"
+rm -f "$STATE_FILE"
+handle_alert missile 1 "Missile warning" '["Haifa"]' "$(date +%s)"
+requested=none
+handle_alert infiltration 13 "חדירת מחבלים - היכנסו מייד למרחב המוגן" '["Tel Aviv"]' "$(date +%s)"
+assert_equals "$requested" infiltration "infiltration requests the urgent sound"
+assert_equals "$(jq -r '.cat' "$STATE_FILE")" infiltration "legacy clients cannot read 13 as clear"
+assert_equals "$(jq -r '.live_cat' "$STATE_FILE")" 13 "original matrix ID preserved"
+output=$(run_pulse)
+assert_contains "$output" "INFILTRATION" "infiltration visible"
+assert_contains "$output" "MISSILES" "overlapping missile still visible"
+assert_contains "$output" "חדירת מחבלים" "October warning title"
+unset RED_ALERT_MODE
+export RED_ALERT_CITIES=Haifa
+output=$(run_pulse)
+assert_contains "$output" "MISSILES" "original city still warned"
+assert_not_contains "$output" "INFILTRATION" "other city filtered"
+handle_alert missile 1 "Missile warning" '["Haifa"]' "$(date +%s)"
+export RED_ALERT_CITIES="Tel Aviv"
+assert_contains "$(run_pulse)" "INFILTRATION" "infiltration survives a new missile poll"
+handle_alert unknown 999 "Unknown warning" '[]' "$(date +%s)"
+output=$(run_pulse)
+assert_contains "$output" "Unknown warning" "unknown without cities stays visible"
+assert_not_contains "$output" "🟢" "unknown without cities never green"
+
+# A third wave must find the first one even after it moved to concurrent.
+export RED_ALERT_CITIES=Haifa
+while IFS='|' read -r first second label; do
+    rm -f "$STATE_FILE"
+    now=$(date +%s)
+    handle_alert a "$first" first '["Haifa"]' "$((now-10))"
+    handle_alert b "$second" second '["Tel Aviv"]' "$((now-5))"
+    assert_contains "$(run_pulse)" "$label" "$first then $second keeps Haifa"
+    handle_alert c "$first" third '["Eilat"]' "$now"
+    assert_contains "$(run_pulse)" "$label" "$first then $second then $first keeps Haifa"
+    assert_equals "$(jq -r '.first_seen_unix' "$STATE_FILE")" "$((now-10))" "original display window"
+    assert_equals "$(jq -r '.concurrent | length' "$STATE_FILE")" 1 "no nested or duplicate category"
+    handle_alert d "$second" later '["Jerusalem"]' "$((now+181))"
+    assert_not_contains "$(jq -r '.cities, .concurrent' "$STATE_FILE")" Haifa "expired cities stay expired"
+done <<'WAVES'
+1|13|MISSILES
+13|1|INFILTRATION
+1|6|MISSILES
+6|1|UAV
+1|3|MISSILES
+WAVES
+
+# Replay the same state through the actual executable in every layout.
+check_city() {
+    local density output
+    for density in minimal regular heavy taboola; do
+        output=$(RED_ALERT_CITIES="$1" run_pulse "" "$density")
+        assert_contains "$output" "$2" "$density $1 sees $2"
+        assert_contains "$output" "$1" "$density city filter matches $1"
+        assert_not_contains "$output" "🟢" "$density $1 cannot be green"
+    done
+}
+unset RED_ALERT_MODE RED_ALERT_CITIES
+now=$(date +%s)
+flash="היכנסו מייד למרחב המוגן"
+for order in missile-first flash-first; do
+    rm -f "$STATE_FILE"
+    if [[ "$order" == missile-first ]]; then
+        handle_alert m1 1 missiles '["Tel Aviv"]' "$((now-2))"
+        handle_alert k1 10 "$flash" '["Kiryat Shmona"]' "$now"
+    else
+        handle_alert k1 10 "$flash" '["Kiryat Shmona"]' "$((now-2))"
+        handle_alert m1 1 missiles '["Tel Aviv"]' "$now"
+    fi
+    check_city "Tel Aviv" MISSILES
+    check_city "Kiryat Shmona" "$flash"
+done
+rm -f "$STATE_FILE"
+handle_alert m1 1 missiles '["Tel Aviv"]' "$now"
+handle_alert i1 13 infiltration '["Evyatar"]' "$((now+2))"
+handle_alert m2 1 missiles '["Haifa"]' "$((now+4))"
+handle_alert m2 1 missiles '["Haifa"]' "$((now+6))"
+check_city "Tel Aviv" MISSILES
+check_city Evyatar INFILTRATION
+check_city Haifa MISSILES
+
+rm -f "$STATE_FILE"
+handle_alert m1 1 missiles '["Tel Aviv"]' "$now"
+handle_alert u1 6 aircraft '["Metula"]' "$((now+2))"
+check_city "Tel Aviv" MISSILES
+check_city Metula UAV
+handle_alert q1 3 quake '["Haifa"]' "$((now+4))"
+for count in 3 4; do
+    if [[ "$count" == 4 ]]; then
+        handle_alert i1 13 infiltration '["Evyatar"]' "$((now+6))"
+        handle_alert ended 10 "האירוע הסתיים" '["Haifa"]' "$((now+8))"
+        check_city Evyatar INFILTRATION
+    fi
+    assert_equals "$(jq '.concurrent | length + 1' "$STATE_FILE")" "$count" "keep $count different types"
+    check_city "Tel Aviv" MISSILES
+    check_city Metula UAV
+    check_city Haifa EARTHQUAKE
+done
+
+# One city the districts file does not know must not cost the others their
+# English names: an English filter would then match nothing, with no sound.
+export DISTRICTS_FILE="$TEST_TMPDIR/districts.json"
+cat > "$DISTRICTS_FILE" <<'EOF'
+[null,{"label_he":"מטולה","label":"Metula"},{"label_he":"מטולה","label":"Second"},{"label_he":"תל אביב","label":"Tel Aviv"},
+ {"label_he":"עכו","label":"Acre"},{"label_he":"עכו - רמות ים","label":"Acre - Ramot Yam"},{"label_he":"ריק","label":""},
+ {"label_he":"אילת","label":"Eilat"}]
+EOF
+# An unlisted zone gets its city's label only if exactly one listed name fits.
+assert_equals "$(translate_cities '["מטולה","מקום חדש","מטולה - צפון","עכו - רמות ים - מזרח","כפר מטולה","מטולה הישנה","ריק","עכו"]')" \
+    '["Metula","מקום חדש","Metula","עכו - רמות ים - מזרח","כפר מטולה","מטולה הישנה","ריק","Acre"]' "each city translated on its own"
+for filter in Metula מטולה "מקום חדש"; do
+    for cities in '["מטולה","מקום חדש"]' '["מקום חדש","מטולה"]'; do
+        export RED_ALERT_CITIES="$filter"
+        rm -f "$STATE_FILE"
+        requested=none
+        handle_alert new 1 "Missile warning" "$cities" "$(date +%s)"
+        handle_alert new 1 "Missile warning" "$cities" "$(date +%s)"
+        shown="${filter/מטולה/Metula}"
+        for density in minimal regular heavy taboola; do
+            assert_contains "$(run_pulse "" "$density")" "· $shown"$'\033' "$density banner for $filter in $cities"
+        done
+        assert_equals "$requested" missile "sound for $filter in $cities"
+    done
+done
+# Hebrew and English sort differently. A merge must keep each pair together.
+rm -f "$STATE_FILE"
+now=$(date +%s)
+handle_alert w1 1 "Missile warning" '["אילת","תל אביב - דרום","מטולה"]' "$now"
+handle_alert w2 1 "Missile warning" '["עכו","תל אביב - צפון","מטולה"]' "$((now+2))"
+assert_equals "$(jq -c '[.cities,.cities_en] | transpose | map(join("=")) | sort' "$STATE_FILE")" \
+    '["אילת=Eilat","מטולה=Metula","עכו=Acre","תל אביב - דרום=Tel Aviv","תל אביב - צפון=Tel Aviv"]' "merged names stay paired"
+for pair in אילת:Eilat עכו:Acre מטולה:Metula; do
+    assert_contains "$(RED_ALERT_CITIES="${pair%%:*}" run_pulse)" "· ${pair#*:}"$'\033' "filter ${pair%%:*} shows its own city"
+done
+# Without a usable districts file the alert is shown in Hebrew.
+for content in "" "{broken" "[]" "null" '{"error":"x"}' missing; do
+    printf '%s' "$content" > "$DISTRICTS_FILE"
+    [[ "$content" == missing ]] && rm "$DISTRICTS_FILE"
+    rm -f "$STATE_FILE"
+    requested=none
+    export RED_ALERT_CITIES=מטולה
+    handle_alert new 1 "Missile warning" '["מטולה","מקום חדש"]' "$(date +%s)"
+    assert_contains "$(run_pulse)" "· מטולה"$'\033' "Hebrew banner with districts file: ${content:-empty}"
+    assert_equals "$requested" missile "sound with districts file: ${content:-empty}"
+done
+
+cleanup
+report
