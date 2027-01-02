@@ -30,8 +30,12 @@ class Feed(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body) + 1))
             self.end_headers()
             self.wfile.write(body)
-            time.sleep(5)
+            # Longer than poll()'s watchdog, so removing curl's deadline fails.
+            time.sleep(12)
             return
+        if status == "slow":
+            time.sleep(4)
+            status = 200
         self.send_response(status)
         if location:
             self.send_header("Location", location)
@@ -127,7 +131,7 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         print("PASS startup, missing/foreign/stale state, all densities, redirects and quiet 200s")
         stamp(60)
         poll(500, ALERT)
-        poll(200, ALERT)
+        poll("slow", ALERT)
         assert "feed stale" not in render()
         assert json.loads(state.read_text())["alert_id"] == "42"
         stamp(60)

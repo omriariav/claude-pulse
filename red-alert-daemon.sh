@@ -462,7 +462,7 @@ write_feed_status() {
 # curl resolves relative Location values for redirect_url. Check the destination
 # BEFORE the next request. -q disables ~/.curlrc (including implicit -L).
 read_feed() {
-    local url="$API_URL" result meta body remaining hop deadline=$((SECONDS + 3))
+    local url="$API_URL" result meta body remaining hop deadline=$((SECONDS + 5))
     for ((hop = 0; hop <= 3; hop++)); do
         remaining=$((deadline - SECONDS))
         (( remaining > 0 )) || return 1
