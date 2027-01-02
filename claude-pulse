@@ -1083,7 +1083,9 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
         if read -r _feed_pid _feed_time _feed_state 2>/dev/null < "$_state_dir/feed_status" &&
            [[ "$_feed_pid" == "$_daemon_pid" && "$_feed_time" =~ ^[1-9][0-9]{0,10}$ ]]; then
             _feed_age=$(( $(date +%s) - _feed_time ))
-            if (( _feed_age >= 0 && _feed_age < 30 )); then
+            if [[ "$_feed_state" == mock ]]; then
+                _feed_notice="TEST alerts"
+            elif (( _feed_age >= 0 && _feed_age < 30 )); then
                 case "$_feed_state" in
                     ok) _feed_notice="" ;;
                     checking) _feed_notice="Checking alerts feed" ;;

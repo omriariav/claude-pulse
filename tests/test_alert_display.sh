@@ -204,5 +204,13 @@ rm -f "$RED_ALERT_STATE_FILE" "$RED_ALERT_STATE_DIR/feed_status"
 output=$(echo '{"cwd":"/test"}' | "$SCRIPT_DIR/claude-pulse")
 assert_contains "$output" "Alerts feed stale" "startup also reports stale feed"
 
+printf '%s %s mock\n' "$$" "$((now-90))" > "$TEST_TMPDIR/feed_status"
+for density in minimal regular heavy taboola; do
+    output=$(echo '{"cwd":"/test","context_window":{"total_input_tokens":5000}}' | CLAUDE_PULSE_DENSITY="$density" "$SCRIPT_DIR/claude-pulse")
+    assert_contains "$output" "TEST alerts" "$density: identifies mock after 90 seconds"
+    assert_not_contains "$output" "feed" "$density: no live feed warning for mock"
+    assert_not_contains "$output" "🟢" "$density: mock never looks live"
+done
+
 cleanup
 report

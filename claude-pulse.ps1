@@ -794,9 +794,11 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
     if ($daemonPid -match '^[1-9][0-9]*$' -and (Test-AmqLaunchAlive $daemonPid)) {
         $feed = Get-Content (Join-Path $state_dir 'feed_status') -Raw -ErrorAction SilentlyContinue
         $notice = 'Alerts feed stale'
-        if ($feed -match '^([0-9]+) ([1-9][0-9]{0,10}) (ok|checking)\r?\n?$' -and $Matches[1] -eq $daemonPid) {
+        if ($feed -match '^([0-9]+) ([1-9][0-9]{0,10}) (ok|checking|mock)\r?\n?$' -and $Matches[1] -eq $daemonPid) {
             $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]$Matches[2]
-            if ($age -ge 0 -and $age -lt 30) {
+            if ($Matches[3] -eq 'mock') {
+                $notice = 'TEST alerts'
+            } elseif ($age -ge 0 -and $age -lt 30) {
                 $notice = if ($Matches[3] -eq 'ok') { '' } else { 'Checking alerts feed' }
             }
         }

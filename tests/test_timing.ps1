@@ -76,7 +76,8 @@ function Test-StatusLine {
         $envs['RED_ALERT_STATE_DIR'] = $root
         Set-Content (Join-Path $root 'red_alert_daemon.pid') "$PID" -Encoding ascii
         $stamp = if ($Fields -eq 'feed-ok') { $now } else { $now - 31 }
-        Set-Content (Join-Path $root 'feed_status') "$PID $stamp ok" -Encoding ascii
+        $mode = if ($Fields -eq 'feed-mock') { 'mock' } else { 'ok' }
+        Set-Content (Join-Path $root 'feed_status') "$PID $stamp $mode" -Encoding ascii
     }
     if ($Hide) { $envs["CLAUDE_PULSE_HIDE_$Hide"] = '1' }
     if ($Fields -eq 'debug') {
@@ -132,6 +133,7 @@ try {
         Test-StatusLine $density 'alert-13' @('INFILTRATION') @('ALL CLEAR')
         Remove-Item (Join-Path $root 'red_alert_state.json')
         Test-StatusLine $density 'feed-stale' @('Alerts feed stale') @('daemon ON')
+        Test-StatusLine $density 'feed-mock' @('TEST alerts') @('feed','daemon ON')
         Test-StatusLine $density 'feed-ok' @([char]::ConvertFromUtf32(0x1F7E2)) @('feed stale')
         $compact = $density -in @('minimal','taboola')
         $time = if ($compact) { '1h23m' } else { "$watch 1h23m" }

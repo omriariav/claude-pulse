@@ -536,7 +536,9 @@ fi
 
 # We hold the lock — write PID immediately (inside lock dir + state dir)
 echo $$ > "$LOCK_PID"
-write_feed_status "$(date +%s)" checking 2>/dev/null || log "Cannot initialize feed status"
+feed_mode=checking
+[[ "$RED_ALERT_MODE" == mock ]] && feed_mode=mock
+write_feed_status "$(date +%s)" "$feed_mode" 2>/dev/null || log "Cannot initialize feed status"
 echo $$ > "$PID_FILE"
 [[ -n "$DAEMON_VERSION" ]] && echo "$DAEMON_VERSION" > "$VERSION_FILE"
 log "Daemon started (PID $$, v${DAEMON_VERSION:-unknown}, mode=${RED_ALERT_MODE:-normal})"
