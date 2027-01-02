@@ -1,8 +1,8 @@
 # claude-pulse
 
-> Real-time token usage monitoring for Claude Code status line | **v3.8.0**
+> Real-time token usage monitoring for Claude Code status line | **v3.8.1**
 
-> **Red Alert users must update to v3.8.0.** Since the feed moved, v3.7.1 and earlier receive no alerts. After updating, [restart and check the feed indicator](#red-alert-pikud-haoref).
+> **Red Alert users must update to v3.8.0 or later.** Since the feed moved, v3.7.1 and earlier receive no alerts. After updating, [restart and check the feed indicator](#red-alert-pikud-haoref).
 
 **claude-pulse** displays your current Claude Code token usage directly in your status line, helping you stay aware of context consumption without running `/context` manually.
 
@@ -361,7 +361,8 @@ You can! But claude-pulse offers:
 
 | Version | Highlights |
 |---------|-----------|
-| **v3.8.0** | Restores Red Alert polling, warns when the feed is stale, corrects infiltration and other alert labels, and keeps overlapping warnings visible. Start a new Claude Code session after updating on macOS. |
+| **v3.8.1** | On macOS an update restarts the alert daemon. Redraws every 3 seconds, warns about unknown city names, shows “move near a protected space” in yellow, plays the urgent sound for “enter now”, and shows alerts in English only. Run `/update-pulse` once more for the redraw timer. |
+| **v3.8.0** | Restores Red Alert polling, warns when the feed is stale, corrects infiltration and other alert labels, and keeps overlapping warnings visible. |
 | **v3.7.1** | Interrupted updates roll back at the next start without waiting for the hourly check. The status line tells you when the alert daemon restarts on macOS and when to restart it manually on Linux. |
 | **v3.7.0** | Reset times and session duration — from 50% use, `5h` and `7d` show the time left until the limit resets (`5h:82% (1h20m)`), and the status line shows how long the session has been running (`⏱ 1h23m`); in all four densities and in `claude-pulse.ps1`; hide them with `CLAUDE_PULSE_HIDE_RESET` / `CLAUDE_PULSE_HIDE_DURATION`; the Windows script no longer uses syntax that Windows PowerShell 5.1 can't parse (copy the new script by hand to update) |
 | **v3.6.0** | Responsive wrapping — on a narrow terminal (a phone, a split pane) a row that does not fit breaks between segments onto extra rows instead of being cut off with `…`, in all four Bash densities; uses the width Claude Code passes (`COLUMNS`), keeps a Red Alert banner whole, output unchanged when everything fits; `CLAUDE_PULSE_WRAP=off` turns it off; `taboola` no longer prints a `substring expression` error when the session has a name |
