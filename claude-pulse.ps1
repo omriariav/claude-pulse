@@ -393,8 +393,15 @@ if ($context_limit -ge 1000000 -and $context_limit % 1000000 -eq 0) {
 # This matches what /context shows
 if ($data.transcript_path -and (Test-Path $data.transcript_path)) {
     $session_id = $data.session_id
-    $lines = Get-Content $data.transcript_path | ForEach-Object { $_ | ConvertFrom-Json }
-    $usage = $lines | Where-Object { $_.sessionId -eq $session_id -and $_.message.usage } | Select-Object -Last 1
+    # Read from the end and stop at the newest match. A long session has a
+    # transcript of many megabytes, and this can run every few seconds.
+    $usage = $null
+    $lines = @(Get-Content $data.transcript_path -ReadCount 0 | ForEach-Object { $_ })
+    for ($i = $lines.Count - 1; $i -ge 0 -and -not $usage; $i--) {
+        if (-not $lines[$i].Contains('"usage"')) { continue }
+        try { $entry = $lines[$i] | ConvertFrom-Json } catch { continue }
+        if ($entry.sessionId -eq $session_id -and $entry.message.usage) { $usage = $entry }
+    }
     if ($usage) {
         $u = $usage.message.usage
         # Start with a numeric zero so absent token counts contribute zero on PowerShell 5.1 too.
@@ -551,16 +558,14 @@ if ($data.session_name) {
         # Generate name if not cached
         if (-not $conv_name) {
             $prompt = "Generate a 2-3 word short name for this conversation topic. Reply with ONLY the short name, nothing else: $summary"
-            $conv_name = Get-ConversationName -Prompt $prompt
-
-            # Fallback: first 3 words
-            if (-not $conv_name) {
-                $words = $summary -split '\s+' | Select-Object -First 3
-                $conv_name = $words -join ' '
-            }
+            # Fallback: first 3 words. Save it before asking an API, so that a
+            # cancelled run does not send the same paid request again.
+            $fallback_name = ($summary -split '\s+' | Select-Object -First 3) -join ' '
 
             # Cache the result atomically (only if valid)
-            if ($conv_name -and $conv_name -ne "null") {
+            foreach ($step in 'fallback', 'api') {
+                $conv_name = if ($step -eq 'fallback') { $fallback_name } else { Get-ConversationName -Prompt $prompt }
+                if (-not $conv_name -or $conv_name -eq "null") { $conv_name = $fallback_name; continue }
                 if (-not (Test-Path $cache_dir)) {
                     New-Item -ItemType Directory -Path $cache_dir -Force | Out-Null
                     $acl = Get-Acl $cache_dir
@@ -600,7 +605,7 @@ $diff_segment = ""
 $is_git_repo = $false
 try { $is_git_repo = (git -C $cwd rev-parse --is-inside-work-tree 2>$null) -eq "true" } catch {}
 if ($is_git_repo -and -not $env:CLAUDE_PULSE_HIDE_DIFF) {
-    $diff_stat = & { $env:LC_ALL = "C"; git -C $cwd diff HEAD --shortstat 2>$null }
+    $diff_stat = & { $env:LC_ALL = "C"; git -C $cwd -c diff.autoRefreshIndex=false diff HEAD --shortstat 2>$null }
     if ($diff_stat) {
         $df = 0; $di = 0; $dd = 0
         if ($diff_stat -match '(\d+) file') { $df = [int]$Matches[1] }
@@ -1113,7 +1118,7 @@ if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
         }
         $dirtyExit = 0
         try {
-            git -C $cwd --no-optional-locks diff --quiet 2>$null
+            git -C $cwd -c diff.autoRefreshIndex=false diff --quiet 2>$null
             $dirtyExit = $LASTEXITCODE
         } catch { $dirtyExit = 0 }
         if ($dirtyExit -eq 1) {
@@ -1121,7 +1126,7 @@ if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
         } elseif ($dirtyExit -eq 0) {
             $stagedExit = 0
             try {
-                git -C $cwd --no-optional-locks diff --cached --quiet 2>$null
+                git -C $cwd -c diff.autoRefreshIndex=false diff --cached --quiet 2>$null
                 $stagedExit = $LASTEXITCODE
             } catch { $stagedExit = 0 }
             if ($stagedExit -eq 1) { $segGit += " $tGrn+$tRst" }

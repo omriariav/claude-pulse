@@ -44,10 +44,12 @@ done
 Read `~/.claude/settings.json`, then Edit to add/update:
 
 ```json
-"statusLine": {"type": "command", "command": "~/.claude/statusline-command.sh"}
+"statusLine": {"type": "command", "command": "~/.claude/statusline-command.sh", "refreshInterval": 3}
 ```
 
-Merge — do NOT overwrite other keys.
+Merge — do NOT overwrite other keys. If `statusLine` already has a `refreshInterval`, keep its value. Keep every other `statusLine` field too, for example `padding`.
+
+`refreshInterval` redraws the status line every 3 seconds. Without it, Claude Code redraws only on activity, and a quiet window can show an old sign or miss a new alert.
 
 ## 3. Density selection
 

@@ -47,7 +47,8 @@ if [[ "$OS" == "windows" ]]; then
     echo ""
     echo "   \"statusLine\": {"
     echo "     \"type\": \"command\","
-    echo "     \"command\": \"powershell -ExecutionPolicy Bypass -File $WIN_PATH\""
+    echo "     \"command\": \"powershell -ExecutionPolicy Bypass -File $WIN_PATH\","
+    echo "     \"refreshInterval\": 5"
     echo "   }"
     echo ""
     echo "2. Restart Claude Code to see your token usage in the status line!"
@@ -94,8 +95,11 @@ else
     if command -v jq &>/dev/null; then
         tmp_settings="${SETTINGS_FILE}.$$"
 
-        # Add statusLine command
-        jq '.statusLine = {"type": "command", "command": "~/.claude/statusline-command.sh"}' \
+        # Add statusLine command. Keep the other statusLine fields of the user.
+        # Without refreshInterval (seconds), a quiet window can miss an alert.
+        jq '.statusLine = ((.statusLine | objects) // {}) +
+                {"type": "command", "command": "~/.claude/statusline-command.sh"} |
+            .statusLine.refreshInterval //= 3' \
             "$SETTINGS_FILE" > "$tmp_settings" && mv "$tmp_settings" "$SETTINGS_FILE"
 
         # Add SessionStart hooks (OTA update check + daemon restart marker)

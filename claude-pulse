@@ -23,7 +23,7 @@ C_YELLOW_BG=$'\033[43;30m'
 SEP="${C_DIM}│${C_RESET}"
 
 # Extract values from JSON (single jq call, Unit Separator delimiter)
-IFS=$'\x1f' read -r cwd transcript_path session_id model_id rate_5h rate_7d rate_fable session_name cost_usd used_pct display_name effort reset_5h reset_7d duration < <(
+IFS=$'\x1f' read -r cwd transcript_path session_id model_id rate_5h rate_7d rate_fable session_name cost_usd used_pct display_name effort reset_5h reset_7d duration project_dir < <(
     echo "$input" | jq -j '
     # Fable weekly quota — NOT emitted by Claude Code as of 2.1.207 (its payload
     # builder copies only five_hour/seven_day; /usage gets Fable elsewhere).
@@ -91,7 +91,8 @@ IFS=$'\x1f' read -r cwd transcript_path session_id model_id rate_5h rate_7d rate
         (rl | .seven_day | countdown($clock)),
         (try (.cost.total_duration_ms |
             if whole and . <= 9007199254740991 then . / 60000 | floor | compact_time
-            else "" end) catch "")
+            else "" end) catch ""),
+        ((try .workspace.project_dir catch null) // "" | tostring)
     ] | join("\u001f")' 2>/dev/null
 )
 if [[ -n "$CLAUDE_PULSE_HIDE_RESET" ]]; then reset_5h=""; reset_7d=""; fi
@@ -101,6 +102,33 @@ if [[ -n "$CLAUDE_PULSE_HIDE_DURATION" ]]; then duration=""; fi
 # diagnostics). CLAUDE_PULSE_CACHE_DIR overrides for isolated testing, like
 # RED_ALERT_STATE_FILE does for the alert daemon.
 cache_dir="${CLAUDE_PULSE_CACHE_DIR:-$HOME/.cache/claude-pulse}"
+
+# With "refreshInterval" this script runs every few seconds in every window, and
+# Claude Code cancels a run that is still busy when the next one starts. A run
+# that is always cancelled would leave an old alert sign on the screen. So
+# nothing here may be slow every time, or start again after a cancelled run.
+# Args: $1=seconds, then the command. A command that takes longer is stopped.
+run_limited() {
+    local limit="$1" pid timer code
+    shift
+    "$@" &
+    pid=$!
+    # The timer is a sibling of the command. It stops that process id only while
+    # it still belongs to a child of this shell, never another program.
+    ( exec sh -c 'sleep "$1"
+        [ "$(ps -o ppid= -p "$2" | tr -d " ")" = "$PPID" ] && kill "$2"' sh "$limit" "$pid" ) >/dev/null 2>&1 &
+    timer=$!
+    wait "$pid" 2>/dev/null
+    code=$?
+    # After a timeout (143) the timer has ended by itself.
+    (( code == 143 )) || kill "$timer" 2>/dev/null
+    wait "$timer" 2>/dev/null
+    return $code
+}
+# Age of a file in seconds
+file_age() {
+    echo $(( $(date +%s) - $(stat -f%m "$1" 2>/dev/null || stat -c%Y "$1" 2>/dev/null || echo 0) ))
+}
 
 # One-shot rate-limits diagnostic (CLAUDE_PULSE_DEBUG_RATE_LIMITS=1).
 # Claude Code (as of 2.1.207) shows Fable usage in /usage but omits it from
@@ -218,14 +246,10 @@ if [[ -f "$transcript_path" ]]; then
     else
         reverse_cmd="tail -r"
     fi
-    input_tokens=$($reverse_cmd "$transcript_path" 2>/dev/null | jq --arg sid "$session_id" -s '
-        map(select(.sessionId == $sid and .message.usage)) |
-        if length > 0 then
-            .[0].message.usage |
-            ((.input_tokens // 0) + (.cache_creation_input_tokens // 0) + (.cache_read_input_tokens // 0))
-        else
-            null
-        end
+    # Stop at the newest match. A long session has a transcript of many megabytes.
+    input_tokens=$($reverse_cmd "$transcript_path" 2>/dev/null | jq --arg sid "$session_id" -n '
+        first(inputs | select(.sessionId == $sid and .message.usage)) | .message.usage |
+        ((.input_tokens // 0) + (.cache_creation_input_tokens // 0) + (.cache_read_input_tokens // 0))
     ' 2>/dev/null)
 fi
 
@@ -342,6 +366,16 @@ generate_name_via_api() {
     printf '%s' "$name"
 }
 
+# Cache a name atomically (only if valid). Reads: cache_dir, cache_file, summary_hash
+save_conv_name() {
+    local tmp_file="${cache_file}.$$"
+    [[ -n "$1" && "$1" != "null" ]] || return 0
+    mkdir -p "$cache_dir"
+    chmod 700 "$cache_dir"
+    printf '%s\n%s\n' "$summary_hash" "$1" > "$tmp_file"
+    mv -f "$tmp_file" "$cache_file"
+}
+
 # Conversation name lookup
 conv_name=""
 
@@ -380,21 +414,12 @@ elif [[ -n "$transcript_path" ]] && [[ "$transcript_path" != "null" ]] && [[ -n 
         # Generate name if not cached
         if [[ -z "$conv_name" ]]; then
             prompt="Generate a 2-3 word short name for this conversation topic. Reply with ONLY the short name, nothing else: ${summary}"
+            # Fallback: first 3 words of summary. Save it before asking an API, so
+            # that a cancelled run does not send the same paid request again.
+            fallback_name=$(echo "$summary" | awk '{for(i=1;i<=3&&i<=NF;i++) printf "%s%s",$i,(i<3&&i<NF?" ":"")}')
+            save_conv_name "$fallback_name"
             conv_name=$(generate_name_via_api "$prompt")
-
-            # Fallback: first 3 words of summary
-            if [[ -z "$conv_name" ]]; then
-                conv_name=$(echo "$summary" | awk '{for(i=1;i<=3&&i<=NF;i++) printf "%s%s",$i,(i<3&&i<NF?" ":"")}')
-            fi
-
-            # Cache the result atomically (only if valid)
-            if [[ -n "$conv_name" ]] && [[ "$conv_name" != "null" ]]; then
-                mkdir -p "$cache_dir"
-                chmod 700 "$cache_dir"
-                tmp_file="${cache_file}.$$"
-                printf '%s\n%s\n' "$summary_hash" "$conv_name" > "$tmp_file"
-                mv -f "$tmp_file" "$cache_file"
-            fi
+            if [[ -n "$conv_name" ]]; then save_conv_name "$conv_name"; else conv_name="$fallback_name"; fi
         fi
     fi
 fi
@@ -405,8 +430,9 @@ if [[ "${CLAUDE_PULSE_TAB_TITLE:-on}" != "off" ]] && [[ -n "$conv_name" ]] && { 
     # Sanitize: strip control characters (ESC, BEL, newlines, etc.) to prevent terminal escape injection
     safe_title=$(printf '%s' "$conv_name" | tr -d '\000-\037\177')
     if [[ -n "$safe_title" ]]; then
-        # Only write if title changed (avoid process churn on every refresh)
-        title_cache="${cache_dir}/.last_tab_title"
+        # Only write if title changed (avoid process churn on every refresh). One
+        # file per session: with a shared one, two open sessions never agree.
+        title_cache="${cache_file%.name}.title"
         last_title=""
         [[ -f "$title_cache" ]] && last_title=$(cat "$title_cache" 2>/dev/null)
         if [[ "$safe_title" != "$last_title" ]]; then
@@ -449,8 +475,23 @@ fi
 diff_files=0
 diff_ins=0
 diff_del=0
-if [[ -z "$CLAUDE_PULSE_HIDE_DIFF" ]] && git -C "$cwd" rev-parse --is-inside-work-tree &>/dev/null; then
-    diff_stat=$(LC_ALL=C git -C "$cwd" diff HEAD --shortstat 2>/dev/null)
+# A very large repository can need longer than the time between two runs. Then
+# leave the diff out and try again after 10 minutes. --no-optional-locks is not
+# enough for "git diff": it would still write the index and disturb the user's git.
+# Args: options of git diff. Returns 2 if it is too slow.
+limited_diff() {
+    local slow="${cache_dir}/slow-diff-${cwd//[^A-Za-z0-9]/-}" code
+    [[ -f "$slow" ]] && (( $(file_age "$slow") < 600 )) && return 2
+    LC_ALL=C run_limited 1 git -C "$cwd" -c diff.autoRefreshIndex=false diff "$@" 2>/dev/null
+    code=$?
+    (( code == 143 )) || return $code
+    mkdir -p "$cache_dir" 2>/dev/null
+    : > "$slow" 2>/dev/null
+    return 2
+}
+# Taboola has its own marker below.
+if [[ -z "$CLAUDE_PULSE_HIDE_DIFF" && "$density" != taboola ]] && git -C "$cwd" rev-parse --is-inside-work-tree &>/dev/null; then
+    diff_stat=$(limited_diff HEAD --shortstat)
     if [[ -n "$diff_stat" ]]; then
         # Bash regex — no sed subprocesses, handles multi-digit numbers correctly
         [[ $diff_stat =~ ([0-9]+)\ file ]] && diff_files="${BASH_REMATCH[1]}"
@@ -505,7 +546,7 @@ if [[ -n "$branch" ]]; then
 
         # Check cache (valid for 10 min)
         if [[ -f "$pr_cache_file" ]]; then
-            cache_age=$(( $(date +%s) - $(stat -f%m "$pr_cache_file" 2>/dev/null || stat -c%Y "$pr_cache_file" 2>/dev/null) ))
+            cache_age=$(file_age "$pr_cache_file")
             if (( cache_age < 600 )); then
                 pr_number=$(cat "$pr_cache_file")
             fi
@@ -513,12 +554,7 @@ if [[ -n "$branch" ]]; then
 
         # Fetch PR number if not cached (1s timeout, works on both macOS and Linux)
         if [[ -z "$pr_number" ]]; then
-            pr_number=$(
-                gh pr view --json number -q .number 2>/dev/null &
-                gh_pid=$!
-                ( sleep 1; kill "$gh_pid" 2>/dev/null ) &
-                wait "$gh_pid" 2>/dev/null
-            ) || true
+            pr_number=$(run_limited 1 gh pr view --json number -q .number 2>/dev/null) || true
             # Cache result atomically (even empty = "no PR")
             mkdir -p "$cache_dir"
             tmp_file="${pr_cache_file}.$$"
@@ -1111,7 +1147,7 @@ alert_segment=""
 if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
     # Touch heartbeat so daemon knows a statusline is active
     _state_dir="${RED_ALERT_STATE_DIR:-$HOME/.local/state/claude-pulse}"
-    mkdir -p "$_state_dir" 2>/dev/null
+    [[ -d "$_state_dir" ]] || mkdir -p "$_state_dir" 2>/dev/null
     touch "$_state_dir/heartbeat" 2>/dev/null
 
     # Read alert state
@@ -1323,8 +1359,35 @@ if [[ -n "$rate_fable" ]]; then
     fi
 fi
 
+# Does the user's settings.json start this script without "refreshInterval"? Then
+# Claude Code redraws only on activity, and a quiet window can miss an alert.
+# Other settings files can replace the user's statusLine. If one may, say no.
+needs_refresh_timer() {
+    local text="" dir file object='"statusLine"[[:space:]]*:[[:space:]]*[{]([^{}]*)[}]'
+    [[ -z "$CLAUDE_PULSE_HIDE_REFRESH_HINT" ]] || return 1
+    [[ -z "$CLAUDE_CONFIG_DIR" || "$CLAUDE_CONFIG_DIR" == "$HOME/.claude" ]] || return 1
+    IFS= read -r -d '' text 2>/dev/null < "$HOME/.claude/settings.json"
+    [[ "$text" =~ $object ]] || return 1
+    text=${BASH_REMATCH[1]}
+    [[ "$text" == *statusline-command.sh* && "$text" != *'"refreshInterval"'* ]] || return 1
+    for dir in "$project_dir" "$cwd"; do
+        for file in "$dir/.claude/settings.json" "$dir/.claude/settings.local.json"; do
+            [[ -n "$dir" && -f "$file" && ! "$file" -ef "$HOME/.claude/settings.json" ]] || continue
+            text=""; IFS= read -r -d '' text 2>/dev/null < "$file"
+            [[ "$text" != *'"statusLine"'* ]] || return 1
+        done
+    done
+    for file in "/Library/Application Support/ClaudeCode"/managed-settings{.json,.d/*.json} /etc/claude-code/managed-settings{.json,.d/*.json}; do
+        [[ -f "$file" ]] || continue
+        text=""; IFS= read -r -d '' text 2>/dev/null < "$file"
+        [[ "$text" != *'"statusLine"'* ]] || return 1
+    done
+    return 0
+}
+
 # Alert status indicator (READ-ONLY — no launchctl/kill from statusline)
 alert_indicator=""
+_setup_hint=""
 _feed_notice=""
 if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
     _pid_file="${RED_ALERT_PID_FILE:-$_state_dir/red_alert_daemon.pid}"
@@ -1357,7 +1420,7 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
         if [[ -n "$_expected_ver" ]] && [[ -n "$_running_ver" ]] && [[ "$_running_ver" != "$_expected_ver" ]]; then
             [[ -n "$_feed_notice" ]] || _feed_notice="Alerts daemon outdated"
             # Version mismatch — drop restart marker for SessionStart hook to pick up
-            echo "$_expected_ver" > "$_restart_request" 2>/dev/null
+            [[ -e "$_restart_request" ]] || echo "$_expected_ver" > "$_restart_request" 2>/dev/null
             if [[ "$density" == "minimal" ]]; then
                 alert_indicator=""
             else
@@ -1368,7 +1431,13 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
                 alert_indicator="${C_YELLOW}🟡 Daemon v${_running_ver} (${_restart_hint})${_debug_suffix}${reset}"
             fi
         elif [[ -z "$alert_segment" && -z "$_feed_notice" ]]; then
-            if [[ "$density" == "minimal" ]]; then
+            # Green would promise too much while something needs the user.
+            if needs_refresh_timer; then
+                _setup_hint="Alerts can be old: run /update-pulse"
+            fi
+            if [[ -n "$_setup_hint" ]]; then
+                alert_indicator="${C_YELLOW}🟡 ${_setup_hint}${_debug_suffix}${reset}"
+            elif [[ "$density" == "minimal" ]]; then
                 alert_indicator="${C_GREEN}🟢${_debug_suffix}${reset}"
             else
                 alert_indicator="${C_GREEN}🟢 Alerts daemon ON${_debug_suffix}${reset}"
@@ -1376,7 +1445,7 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
         fi
     else
         # Daemon not running — drop restart marker (hook or update.sh will handle it)
-        touch "$_restart_request" 2>/dev/null
+        [[ -e "$_restart_request" ]] || touch "$_restart_request" 2>/dev/null
         if [[ "$density" == "minimal" ]]; then
             alert_indicator="${C_GRAY}🔕${_debug_suffix}${reset}"
         else
@@ -1698,11 +1767,13 @@ case "$density" in
                 [[ "$_tb_behind" != "0" ]] && { [[ -n "$_tb_sync" ]] && _tb_sync="${_tb_sync} "; _tb_sync="${_tb_sync}↓${_tb_behind}"; }
                 [[ -n "$_tb_sync" ]] && _tb_git="${_tb_git} ${T_YEL}[${_tb_sync}]${T_RST}"
             fi
-            if ! git -C "$cwd" --no-optional-locks diff --quiet 2>/dev/null; then
-                _tb_git="${_tb_git} ${T_RED}*${T_RST}"
-            elif ! git -C "$cwd" --no-optional-locks diff --cached --quiet 2>/dev/null; then
-                _tb_git="${_tb_git} ${T_GRN}+${T_RST}"
-            fi
+            limited_diff --quiet
+            case $? in
+                0) git -C "$cwd" -c diff.autoRefreshIndex=false diff --cached --quiet 2>/dev/null ||
+                       _tb_git="${_tb_git} ${T_GRN}+${T_RST}" ;;
+                2) ;;  # too slow to know
+                *) _tb_git="${_tb_git} ${T_RED}*${T_RST}" ;;
+            esac
         fi
 
         # amq-squad identity — resolved for the CURRENT pane, not the first
@@ -1806,6 +1877,8 @@ case "$density" in
             _tb_alert="${alert_segment#\\n}"
         elif [[ -n "$_feed_notice" ]]; then
             _tb_alert="${T_YEL}🟡 ${_feed_notice}${T_RST}"
+        elif [[ -n "$_setup_hint" ]]; then
+            _tb_alert="${T_YEL}🟡 ${_setup_hint}${T_RST}"
         elif [[ -n "$alert_indicator" ]]; then
             if   [[ "$alert_indicator" == *"🔕"* ]]; then _tb_alert="${T_DIM}🔕${T_RST}"
             elif [[ "$alert_indicator" == *"🟡"* ]]; then _tb_alert="${T_YEL}🟡${T_RST}"

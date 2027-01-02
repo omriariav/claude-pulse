@@ -95,10 +95,13 @@ cd claude-pulse
    {
      "statusLine": {
        "type": "command",
-       "command": "powershell -ExecutionPolicy Bypass -File C:/Users/YOUR_USERNAME/.claude/statusline-command.ps1"
+       "command": "powershell -ExecutionPolicy Bypass -File C:/Users/YOUR_USERNAME/.claude/statusline-command.ps1",
+       "refreshInterval": 5
      }
    }
    ```
+
+   `refreshInterval` redraws the line every 5 seconds. PowerShell starts slowly, and Claude Code cancels a redraw that is not done when the next one starts. Use a higher number if the line stops changing.
 
 4. Restart Claude Code
 
@@ -115,7 +118,8 @@ cd claude-pulse
    {
      "statusLine": {
        "type": "command",
-       "command": "~/.claude/statusline-command.sh"
+       "command": "~/.claude/statusline-command.sh",
+       "refreshInterval": 3
      }
    }
    ```
@@ -213,12 +217,23 @@ After adding your API key (for fallback), restart your terminal or run `source ~
 
 After the automatic update on macOS, **start a new Claude Code session**. The old daemon can keep running until then. On Linux, restart the daemon manually. The Windows script is not updated automatically: copy the new `claude-pulse.ps1` by hand. Check for 🟢 when no alert banner is showing.
 
+**The status line needs a redraw timer.** Claude Code redraws it only on activity, unless `statusLine` in `~/.claude/settings.json` has a `refreshInterval`. Without it, a quiet window can keep an old sign, also a green one, and miss a new alert until the next activity. New installs set it to 3 seconds. An update never changes your settings: run `/update-pulse` and say yes, or add the line yourself:
+
+```json
+"statusLine": {
+  "type": "command",
+  "command": "~/.claude/statusline-command.sh",
+  "refreshInterval": 3
+}
+```
+
 | Indicator | What it means |
 | --- | --- |
-| 🟢 Alerts daemon ON | The running daemon read the feed successfully within the last 30 seconds. Green says nothing about safety or whether every alert arrived. |
+| 🟢 Alerts daemon ON | At the last redraw, the running daemon had read the feed successfully within 30 seconds. With the timer, the last redraw was a few seconds ago. Green says nothing about safety or whether every alert arrived. |
 | 🟡 Checking alerts feed | The daemon is waiting for its first successful read. |
 | 🟡 Alerts feed stale | The last good read is missing or at least 30 seconds old. A cached warning may still be visible. |
 | 🟡 Alerts daemon outdated or a daemon version with a restart hint | The installed and running versions differ. Start a new session on macOS or restart the daemon manually on Linux. |
+| 🟡 Alerts can be old: run /update-pulse | Your status line has no redraw timer. This replaces green until you add one. It stays hidden if a project or managed settings file has its own `statusLine`. `CLAUDE_PULSE_HIDE_REFRESH_HINT=1` turns it off. |
 | 🔕 | The daemon is stopped. |
 | TEST alerts | Offline test mode uses simulated alerts. |
 
@@ -283,6 +298,7 @@ An advance notice (“Pre-alert — be prepared”) is shown to every user, what
 | `CLAUDE_PULSE_HIDE_RESET` | `1` | Hide the 5h and 7d reset countdowns while keeping the percentages |
 | `CLAUDE_PULSE_HIDE_DURATION` | `1` | Hide elapsed session time |
 | `CLAUDE_PULSE_HIDE_SPEND` | `1` | Hide the `day ~$X` segment (today's estimated AI spend, read from `~/.cache/spend-today/today.json`; shown only when the file's `day` is today in the timezone its `tz` field names and the file is at most 15 minutes old, and hidden while a Red Alert banner is showing; `CLAUDE_PULSE_SPEND_FILE` overrides the path) |
+| `CLAUDE_PULSE_HIDE_REFRESH_HINT` | `1` | Hide the reminder about the missing redraw timer |
 | `CLAUDE_PULSE_WRAP` | `off` | Turn off responsive wrapping. By default, when Claude Code passes the terminal width (`COLUMNS`), a row that does not fit is broken between segments onto extra rows instead of being cut off with `…` |
 | `NO_COLOR` | (any) | Strip all ANSI color in `taboola` mode |
 | `CLAUDE_PULSE_HIDE_DIFF` | `1` | Hide git diff stats (📝) |

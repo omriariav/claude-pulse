@@ -4,6 +4,8 @@
 
 **Released:** January 2, 2027
 
+- **A quiet window could show an old sign.** Claude Code redraws the status line only on activity, and we did not set its redraw timer. A window without activity could keep a green sign and miss a new alert. New installs now redraw every 3 seconds. **If you already use claude-pulse, run `/update-pulse` once more after this update and say yes to the timer.** An update never changes your settings by itself. Until then a yellow sign, “Alerts can be old”, replaces green. It cannot see a `statusLine` that comes from `--settings` or from your organization's server. `CLAUDE_PULSE_HIDE_REFRESH_HINT=1` turns it off.
+- **Each redraw is lighter.** It reads only the end of a long transcript, writes nothing to your git index, and gives up on a git diff that takes longer than a second. A cancelled redraw no longer repeats a name request to an AI service.
 - **“Move near a protected space” is now yellow.** v3.8.0 showed it in red, like “enter now”. Yellow still means act now: go close to a protected space. Red means a threat, or an instruction to enter or stay inside. Only this exact instruction changed colour. A red warning for the same city replaces it. The sound is the same as before.
 - **The status line is now English only.** Alert titles and some city names appeared in Hebrew. Each official title now has a fixed English text, for example “Rocket and missile fire: enter the protected space”. A title we do not know stays red and says “Home Front Command alert, check the app”. A city without an English name is counted: “1 area, check the app”. The original Hebrew is in the official app and in the daemon log. City filters work as before, in both languages.
 
@@ -13,7 +15,7 @@
 
 **Red Alert users must update.** Since the feed moved, v3.7.1 and older receive no alerts. We do not know the exact date the outage began. The old green sign only checked whether the daemon was running.
 
-**After the automatic update, start a new Claude Code session on macOS.** The old daemon can keep running until the next session. On Linux, restart the daemon manually. When no warning is showing, check for 🟢 Alerts daemon ON. Green confirms a successful feed read in the past 30 seconds. It does not mean the area is safe.
+**After the automatic update, start a new Claude Code session on macOS.** The old daemon can keep running until the next session. On Linux, restart the daemon manually. When no warning is showing, check for 🟢 Alerts daemon ON. Green means that the feed was read in the 30 seconds before the last redraw. Without `refreshInterval` in your settings, that redraw can be old: see v3.8.1. Green does not mean the area is safe.
 
 Keep using the official Home Front Command app and sirens. The status line is a helper and its daemon stops after Claude Code closes.
 

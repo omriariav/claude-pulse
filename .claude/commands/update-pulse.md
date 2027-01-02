@@ -46,7 +46,18 @@ Check `~/.cache/claude-pulse/update_available` — notify mode:
 If neither file exists:
 - Show: "Already up to date (v{current_version})"
 
-### 5. Show changelog (optional)
+### 5. Offer the redraw timer
+
+Do this step every time, also when no update was found. Check if the status line has a redraw timer:
+```bash
+jq -r 'if (.statusLine.command // "" | contains("statusline-command.sh")) and (.statusLine | has("refreshInterval") | not) then "MISSING" else "OK" end' ~/.claude/settings.json
+```
+
+If it prints `MISSING`, ask with `AskUserQuestion`: "Redraw the status line every 3 seconds? Without this, a quiet window can show an old sign or miss a new alert." Options: "Yes (recommended)", "No".
+- **Yes:** Read then Edit `~/.claude/settings.json`. Add `"refreshInterval": 3` to `statusLine` and change nothing else.
+- **No:** change nothing. Tell the user that `"CLAUDE_PULSE_HIDE_REFRESH_HINT": "1"` in `env` hides the reminder.
+
+### 6. Show changelog (optional)
 
 If an update was applied or is available, fetch the release notes:
 ```bash

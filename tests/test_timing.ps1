@@ -35,6 +35,18 @@ function Test-StatusLine {
             $payload.rate_limits.seven_day.resets_at = $now - 1
             $payload.cost.total_duration_ms = @(60000)
         }
+        'transcript' {
+            # The newest usage of this session, past a line that is not JSON.
+            $payload.session_id = 's1'
+            $payload.session_name = 'name'
+            $payload.transcript_path = Join-Path $root 'transcript.jsonl'
+            [IO.File]::WriteAllLines($payload.transcript_path, [string[]]@(
+                '{"sessionId":"s1","message":{"usage":{"input_tokens":20000}}}',
+                '{"sessionId":"s1","message":{"usage":{"input_tokens":1000,"cache_read_input_tokens":99000}}}',
+                'not json "usage"',
+                '{"sessionId":"s2","message":{"usage":{"input_tokens":150000}}}',
+                '{"sessionId":"s1","message":{"content":[]}}'))
+        }
         'threshold' { $payload.rate_limits.five_hour.used_percentage = 49 }
     }
     if ($Fields -in @('both', 'threshold', 'reset')) {
@@ -309,6 +321,7 @@ try {
     Test-StatusLine heavy reset @($five, $seven) @("$watch")
     Test-StatusLine regular both @("$watch 1h23m", '7d:50%') @('% (') -Hide RESET
     Test-StatusLine regular both @($five, $seven) @("$watch", '1h23m') -Hide DURATION
+    Test-StatusLine heavy transcript @(' 50% ') @()
     Test-StatusLine regular debug @('5h:82%') @()
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
