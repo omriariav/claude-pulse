@@ -166,7 +166,7 @@ build_state() {
         # A warning without a city list must stay visible outside a later
         # local wave. A shared or missing alert ID never joins two categories.
         def same_wave:
-            .cat == $cat and ($cat != "10" or .title == $title)
+            .cat == $cat and (($cat != "10" and $cat != "unknown") or .title == $title)
             and ((.cities | length == 0) == ($cities | length == 0));
         def updated($prior):
             ([$seen, ($prior.first_seen_unix | select(. > 0))] | min) as $first |
@@ -373,12 +373,15 @@ read_feed() {
                     if . == [] or . == {} then {}
                     else
                         [if type == "array" then .[] else . end
-                         | select(type == "object" and (.cat | type == "number" or type == "string"))
-                         | .cat |= (tostring | clean) | select(.cat != "")
+                         | select(type == "object")
+                         | .cat |= (if type == "number" or type == "string" then tostring | clean else "" end)
                          | .title |= (if type == "string" then clean else "" end)
                          | .id |= ((. // "") | tostring | clean)
                          | .data |= [if type == "array" then .[] else . end
-                                     | strings | clean | select(length > 0)]]
+                                     | strings | clean | select(length > 0)]
+                         | select(.cat != "" or .title != "" or .data != [])
+                         # Without a number it is still a warning of an unknown type.
+                         | if .cat == "" then .cat = "unknown" else . end]
                         | if length == 0 then error("no readable alert") else .[] end
                     end' 2>/dev/null
                 return $?

@@ -82,9 +82,9 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         assert server.paths == ([FEED, "/moved"] if follow else [FEED]), server.paths
         assert len(requests.read_text().splitlines()) == len(server.paths), "extra request"
 
-    def render(density="regular"):
+    def render(density="regular", **extra):
         return subprocess.check_output(
-            [ROOT / "claude-pulse"], env=dict(env, CLAUDE_PULSE_DENSITY=density),
+            [ROOT / "claude-pulse"], env=dict(env, CLAUDE_PULSE_DENSITY=density, **extra),
             input='{"cwd":"/test","context_window":{"total_input_tokens":5000},"model":{"id":"claude-opus-4-6"}}', text=True, timeout=10)
 
     def stamp(age, mode="ok", pid=daemon.pid):
@@ -97,6 +97,7 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         for code, body, location in [
                 (403, ALERT, None), (500, b"{}", None), (204, b"", None),
                 (200, b"{broken", None), (200, b"{} {}", None), (200, b"[null,42]", None), (200, b"<html>", None),
+                (200, b'{"id":"1","cat":null,"title":" ","data":[" "]}', None), (200, b'[{"id":"1"},{"cat":""}]', None),
                 (302, b"", "https://www.oref.org.il.example.org/path"),
                 (302, b"", "//example.org/path"), (302, b"", "http://www.oref.org.il/path"),
                 (302, b"", "https://www.oref.org.il@example.org/path"),
@@ -167,6 +168,41 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         log = (tmp / "red_alert_daemon.log").read_text()
         assert log.count("Unknown category: 90 title=Warning 100%") == 2
         assert "ALERT cat=90" not in log
+        # An entry without a category number is a warning, alone or in a list.
+        missile = dict(id="1", cat="1", title="Rockets", data=["Tel Aviv"])
+        for number in ({}, dict(cat=None), dict(cat=" "), dict(cat=[])):
+            lost = dict(number, id="2", title="Fixture notice", data=["Haifa"])
+            for body in (lost, [missile, lost], [lost, missile]):
+                state.unlink(missing_ok=True)
+                stamp(60)
+                log_file = tmp / "red_alert_daemon.log"
+                seen = log_file.read_text().count("Unknown category: unknown title=Fixture notice")
+                poll(200, json.dumps(body).encode())
+                assert log_file.read_text().count("Unknown category: unknown title=Fixture notice") == seen + 1
+                for density in ("minimal", "regular", "heavy", "taboola"):
+                    line = render(density, RED_ALERT_MODE="", RED_ALERT_CITIES="Haifa")
+                    assert "ALERT · Fixture notice · Haifa" in line and "MISSILES" not in line, line
+                    assert "🟢" not in line and "stale" not in line, line
+                line = render(RED_ALERT_MODE="", RED_ALERT_CITIES="Tel Aviv")
+                assert "Fixture notice" not in line and ("MISSILES" in line) == (body is not lost), line
+        # Different titles are different warnings, each with its own cities.
+        state.unlink()
+        poll(200, json.dumps([dict(title="First", data=["Haifa"]), dict(title="Second", data=["Eilat"]),
+                              dict(title="No place"), dict(data=["Acre"])]).encode())
+        for city, title in (("Haifa", "First · Haifa"), ("Eilat", "Second · Eilat"), ("Acre", "ALERT · Acre")):
+            line = render("minimal", RED_ALERT_MODE="", RED_ALERT_CITIES=city)
+            assert title in line and "No place" in line, line
+        # An ending without a number shows nothing and leaves the others alone.
+        ended = dict(title="האירוע הסתיים", data=["Tel Aviv"])
+        for body, label in ((ended, None), ([ended], None), ([missile, ended], "MISSILES")):
+            state.unlink(missing_ok=True)
+            stamp(60)
+            poll(200, json.dumps(body).encode())
+            line = render()
+            assert "הסתיים" not in line and "stale" not in line, line
+            assert state.exists() == bool(label) and (not label or label in line), line
+        print("PASS entries without a category number, alone and in lists")
+        state.unlink()
         health.unlink()
         health.mkdir()
         poll(200, ALERT)
