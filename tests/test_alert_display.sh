@@ -181,5 +181,17 @@ assert_contains "$output" "חדירת מחבלים" "heavy: includes original ti
 setup_mock_state "13" '["חיפה"]'
 assert_not_contains "$(run_pulse)" "INFILTRATION" "13 respects the city filter"
 
+# Before the first message there may be no transcript or no token usage.
+setup_mock_state "13" '["תל אביב"]' "Fixture warning"
+for kind in missing empty; do
+    path="$TEST_TMPDIR/transcript"
+    if [[ "$kind" == empty ]]; then : > "$path"; fi
+    output=$(printf '{"cwd":"/test","transcript_path":"%s"}' "$path" | "$SCRIPT_DIR/claude-pulse")
+    assert_contains "$output" INFILTRATION "$kind transcript still shows active alert"
+done
+rm -f "$RED_ALERT_STATE_FILE" "$RED_ALERT_STATE_DIR/feed_status"
+output=$(echo '{"cwd":"/test"}' | "$SCRIPT_DIR/claude-pulse")
+assert_contains "$output" "Alerts feed stale" "startup also reports stale feed"
+
 cleanup
 report

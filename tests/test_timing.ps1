@@ -55,6 +55,10 @@ function Test-StatusLine {
         $envs['RED_ALERT_STATE_DIR'] = $root
         $row = @{ cat = $Fields.Substring(6); title = 'Original title'; cities = @('Fixture')
                   cleared_unix = $now - 25; last_seen_unix = $now - 25; display_until_unix = 0 }
+        if ($row.cat -eq 'startup') {
+            $row.cat = '13'
+            $payload.Remove('context_window')
+        }
         if ($row.cat -eq 'infiltration') {
             $row.concurrent = @(@{cat = '1'; cities = @('Second'); display_until_unix = $now + 60})
         }
@@ -113,6 +117,7 @@ try {
     foreach ($cat in $labels.Keys) {
         Test-StatusLine 'heavy' "alert-$cat" @($labels[$cat], 'Original title') @('ALL CLEAR')
     }
+    Test-StatusLine 'heavy' 'alert-startup' @('Transcript not found','INFILTRATION') @('ALL CLEAR')
     Test-StatusLine 'heavy' 'alert-infiltration' @('INFILTRATION','MISSILES','Second') @('ALL CLEAR')
     $five = '5h:82% (1h20m)'
     $seven = '7d:50% (2d4h)'

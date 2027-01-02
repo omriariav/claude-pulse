@@ -247,16 +247,17 @@ if [[ -z "$input_tokens" ]] || [[ "$input_tokens" == "null" ]]; then
     fi
 fi
 
-# If still no data, check if transcript exists but has no usage yet
-if [[ -z "$input_tokens" ]] || [[ "$input_tokens" == "null" ]]; then
+# The feed is independent of token usage. Defer the fallback line until its
+# alert is available, without doing conversation or git lookups on this path.
+reset="$C_RESET"
+usage_fallback=""
+if [[ -z "$input_tokens" || "$input_tokens" == "null" ]]; then
     if [[ ! -f "$transcript_path" ]]; then
-        printf "🧠 Transcript not found 📁 ${short_cwd}"
-        exit 0
+        usage_fallback="🧠 Transcript not found 📁 $short_cwd"
+    else
+        usage_fallback="🧠 No token usage yet 📁 $short_cwd"
     fi
-    printf "🧠 No token usage yet 📁 ${short_cwd}"
-    exit 0
-fi
-
+else
 # Calculate percentage
 percent=$(awk "BEGIN {printf \"%.0f\", ($input_tokens/$context_limit)*100}")
 
@@ -292,8 +293,6 @@ elif (( percent >= 50 )); then
 else
     color="$C_GREEN"
 fi
-reset="$C_RESET"
-
 # Generate a short name via AI APIs. Takes prompt as $1, returns name via stdout.
 generate_name_via_api() {
     local prompt="$1"
@@ -562,6 +561,8 @@ if [[ -n "$branch" ]]; then
             ;;
     esac
 fi
+
+fi # token usage available
 
 # Evaluate alert display state: "active", "recent", or "expired"
 # Args: $1=cat, $2=display_until, $3=first_seen, $4=last_seen, $5=now
@@ -1127,6 +1128,16 @@ if [[ -n "$_feed_notice" ]]; then
     else
         alert_indicator="${alert_indicator:-${C_YELLOW}🟡} ${C_YELLOW}${_feed_notice}${reset}"
     fi
+fi
+
+if [[ -n "$usage_fallback" ]]; then
+    printf '%s' "$usage_fallback"
+    if [[ -n "$alert_segment" ]]; then
+        printf '\n%s' "${alert_segment#\\n}"
+    elif [[ -n "$alert_indicator" ]]; then
+        printf '\n%s' "$alert_indicator"
+    fi
+    exit 0
 fi
 
 # OTA update badge (read-only — just reads state files written by update.sh)

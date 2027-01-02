@@ -410,16 +410,16 @@ if ($null -eq $input_tokens -and $null -ne $data.context_window -and $null -ne $
     }
 }
 
-# No data available
+$esc = [char]27  # The `e escape requires PowerShell 6 or later.
+$reset = "${esc}[0m"
+$usageFallback = ''
 if ($null -eq $input_tokens) {
     if (-not $data.transcript_path -or -not (Test-Path $data.transcript_path)) {
-        Write-Host "🧠 Transcript not found 📁 $cwd"
-        exit 0
+        $usageFallback = "🧠 Transcript not found 📁 $cwd"
+    } else {
+        $usageFallback = "🧠 No token usage yet 📁 $cwd"
     }
-    Write-Host "🧠 No token usage yet 📁 $cwd"
-    exit 0
-}
-
+} else {
 # Calculate percentage
 $percent = [math]::Round(($input_tokens / $context_limit) * 100)
 
@@ -435,7 +435,6 @@ $bar_empty = $bar_width - $bar_filled
 
 $bar = "[" + ("█" * $bar_filled) + ("░" * $bar_empty) + "]"
 
-$esc = [char]27  # The `e escape requires PowerShell 6 or later.
 # Color based on usage (green=low, yellow=moderate, red=high)
 if ($percent -ge 80) {
     $color = "${esc}[31m"  # Red — running high
@@ -444,7 +443,6 @@ if ($percent -ge 80) {
 } else {
     $color = "${esc}[32m"  # Green — plenty of room
 }
-$reset = "${esc}[0m"
 
 # Generate a short name via AI APIs
 function Get-ConversationName {
@@ -668,6 +666,8 @@ if ($branch) {
     }
 }
 
+} # token usage available
+
 # Red Alert: read-only — daemon is managed by launchd (macOS) or systemd (Linux)
 $alert_segment = ""
 if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
@@ -805,6 +805,11 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
     } elseif (-not $alert_segment) {
         $alert_segment = "`n${esc}[90m🔕 Alerts daemon not running${reset}"
     }
+}
+
+if ($usageFallback) {
+    Write-Host "$usageFallback$alert_segment"
+    exit 0
 }
 
 function Test-PulseTimeValue($Value) {
