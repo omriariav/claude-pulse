@@ -387,9 +387,10 @@ read_feed() {
                          | .data |= [if type == "array" then .[] else . end
                                      | strings | clean | select(length > 0)]
                          | select(.cat != "" or .title != "" or .data != [])
-                         # Without a number it is still a warning of an unknown type.
-                         | if .cat == "" then .cat = "unknown" else . end]
-                        | if length == 0 then error("no readable alert") else .[] end
+                         # Without a number it is a warning of an unknown type, but
+                         # only if it names a city. An error page has a title too.
+                         | if .cat == "" and .data != [] then .cat = "unknown" else . end]
+                        | if all(.[]; .cat == "") then error("no readable alert") else .[] end
                     end' 2>/dev/null
                 return $?
                 ;;
@@ -539,6 +540,10 @@ while true; do
         IFS=$'\x1f' read -r alert_id cat_val title cities < <(
             printf '%s' "$row" | jq -r '[.id, .cat, .title, (.data | tojson)] | join("\u001f")'
         )
+        if [[ -z "$cat_val" ]]; then
+            log "Skipped entry without category or city: title=$title id=$alert_id"
+            continue
+        fi
         handle_alert "$alert_id" "$cat_val" "$title" "$cities" "$now"
     done <<< "$response"
 

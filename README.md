@@ -211,7 +211,7 @@ After adding your API key (for fallback), restart your terminal or run `source ~
 
 **Keep using the official Home Front Command app and sirens.** This status line is a helper. Its daemon stops after you close all Claude Code sessions.
 
-After the automatic update on macOS, **start a new Claude Code session**. The old daemon can keep running until then. On Linux, restart the daemon manually. Check for 🟢 when no alert banner is showing.
+After the automatic update on macOS, **start a new Claude Code session**. The old daemon can keep running until then. On Linux, restart the daemon manually. The Windows script is not updated automatically: copy the new `claude-pulse.ps1` by hand. Check for 🟢 when no alert banner is showing.
 
 | Indicator | What it means |
 | --- | --- |

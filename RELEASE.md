@@ -12,10 +12,10 @@ Keep using the official Home Front Command app and sirens. The status line is a 
 
 - Poll the current `Alerts.json` address and follow HTTPS redirects only on `www.oref.org.il`. A quiet response counts as a good read. Failed reads retry at the usual interval. The status line shows when the feed is starting, stale or in test mode.
 - **Live category 13 means infiltration.** Older versions could show it as “ALL CLEAR”. No category number stands for “all clear”. A known ending title is not shown as a new warning, and it does not remove an earlier one: each warning stays until its own display time runs out. Both status lines now recognize infiltration even in state saved by an older daemon.
-- Correct the labels for radiological hazards, tsunamis, hazardous materials and drills. Category 2, unknown types and alerts without a number show a general warning with the original title. Category 10 distinguishes advance notices, current instructions and verified endings.
+- Correct the labels for radiological hazards, tsunamis, hazardous materials and drills. Category 2, unknown types and alerts that name a city but have no number show a general warning with the original title. Category 10 distinguishes advance notices, current instructions and verified endings.
 - Keep overlapping warnings visible for the affected cities. Each urgent threat type has its own sound cooldown. Infiltration uses the same urgent sound as missiles.
 - Show warnings even before the session has token usage. Windows PowerShell reads Hebrew alert text as UTF-8.
-- **Windows: update by hand.** The automatic update does not include the Windows script. Copy the new `claude-pulse.ps1` as described in the README.
+- **Windows: update by hand.** The automatic update does not include the Windows script. Copy the new `claude-pulse.ps1` as described in the README. Until then, green in the old script only means that the daemon process is running, not that it reads the feed.
 - PowerShell diagnostics accept a bare filename, and CI runs the AMQ identity tests with a local fixture (#59).
 
 ## v3.7.1 - Faster update recovery and clearer restart hints

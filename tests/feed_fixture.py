@@ -97,6 +97,7 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         for code, body, location in [
                 (403, ALERT, None), (500, b"{}", None), (204, b"", None),
                 (200, b"{broken", None), (200, b"{} {}", None), (200, b"[null,42]", None), (200, b"<html>", None),
+                (200, b'{"title":"Not Found"}', None), (200, b'[{"title":"Not Found","status":404,"data":[]}]', None),
                 (200, b'{"id":"1","cat":null,"title":" ","data":[" "]}', None), (200, b'[{"id":"1"},{"cat":""}]', None),
                 (302, b"", "https://www.oref.org.il.example.org/path"),
                 (302, b"", "//example.org/path"), (302, b"", "http://www.oref.org.il/path"),
@@ -191,7 +192,15 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
                               dict(title="No place"), dict(data=["Acre"])]).encode())
         for city, title in (("Haifa", "First · Haifa"), ("Eilat", "Second · Eilat"), ("Acre", "ALERT · Acre")):
             line = render("minimal", RED_ALERT_MODE="", RED_ALERT_CITIES=city)
-            assert title in line and "No place" in line, line
+            assert title in line and "No place" not in line, line
+        log = (tmp / "red_alert_daemon.log").read_text()
+        assert log.count("Skipped entry without category or city: title=No place") == 1
+        assert "Not Found" not in log
+        # With a number, a warning without cities still reaches everyone.
+        state.unlink()
+        poll(200, json.dumps([dict(title="No place"), dict(cat=90, title="Everywhere")]).encode())
+        line = render(RED_ALERT_MODE="", RED_ALERT_CITIES="Haifa")
+        assert "ALERT · Everywhere" in line and "No place" not in line, line
         # An ending without a number shows nothing and leaves the others alone.
         ended = dict(title="האירוע הסתיים", data=["Tel Aviv"])
         for body, label in ((ended, None), ([ended], None), ([missile, ended], "MISSILES")):
