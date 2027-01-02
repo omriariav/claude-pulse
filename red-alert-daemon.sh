@@ -482,7 +482,9 @@ read_feed() {
                 body=${result%$'\n'*}
                 body=${body#$'\xef\xbb\xbf'}
                 # Quiet 200s can be entirely empty, including after BOM removal.
-                if [[ -z "${body//[$' \t\r\n']/}" ]]; then
+                # Bash 3.2 copies the whole string for each global substitution.
+                # Check for one non-whitespace byte instead, even on large alerts.
+                if [[ "$body" != *[!$' \t\r\n']* ]]; then
                     return 0
                 fi
                 # Reject error pages, partial JSON and unrelated response shapes.

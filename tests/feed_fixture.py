@@ -140,6 +140,12 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         poll(200, QUIET)
         assert "MISSILES" in render() and "feed stale" not in render()
         state.unlink()
+        # The poll watchdog also catches quadratic whitespace removal on Bash 3.2.
+        cities = [f"City number {i} - long regional name" for i in range(500)]
+        poll(200, json.dumps(dict(cat=1, title="Large", id="many", data=cities)).encode())
+        assert json.loads(state.read_text())["cities"] == cities
+        print("PASS slow success within five seconds and 500-city alert")
+        state.unlink()
         unknown = dict(cat=90, title="Warning 100%", data=["Test City"], id="43")
         poll(200, json.dumps(dict(unknown, title="האירוע הסתיים")).encode())
         assert not state.exists()
