@@ -96,7 +96,7 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         assert "Checking alerts feed" in render()
         for code, body, location in [
                 (403, ALERT, None), (500, b"{}", None), (204, b"", None),
-                (200, b"{broken", None), (200, b"{} {}", None), (200, b"<html>", None),
+                (200, b"{broken", None), (200, b"{} {}", None), (200, b"[null,42]", None), (200, b"<html>", None),
                 (302, b"", "https://www.oref.org.il.example.org/path"),
                 (302, b"", "//example.org/path"), (302, b"", "http://www.oref.org.il/path"),
                 (302, b"", "https://www.oref.org.il@example.org/path"),
@@ -145,6 +145,17 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         poll(200, json.dumps(dict(cat=1, title="Large", id="many", data=cities)).encode())
         assert json.loads(state.read_text())["cities"] == cities
         print("PASS slow success within five seconds and 500-city alert")
+        state.unlink()
+        poll(200, json.dumps([None, dict(cat=4, data=[" Usable ", None, 7, {}, " "]),
+                              dict(cat=5, data="Second"), dict(cat=13, data={})]).encode())
+        line = render()
+        snapshot = json.loads(state.read_text())
+        rows = [snapshot] + snapshot["concurrent"]
+        assert {row["cat"]: row["cities"] for row in rows} == {
+            "4": ["Usable"], "5": ["Second"], "infiltration": []}
+        for label in ("RADIOLOGICAL", "Usable", "TSUNAMI", "Second", "INFILTRATION"):
+            assert label in line, line
+        assert "🟢" not in line
         state.unlink()
         unknown = dict(cat=90, title="Warning 100%", data=["Test City"], id="43")
         poll(200, json.dumps(dict(unknown, title="האירוע הסתיים")).encode())

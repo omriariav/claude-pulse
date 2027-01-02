@@ -358,13 +358,23 @@ read_feed() {
                 if [[ "$body" != *[!$' \t\r\n']* ]]; then
                     return 0
                 fi
-                # Reject error pages, partial JSON and unrelated response shapes.
+                # Accept one alert or a list. Keep readable alerts and cities
+                # even when another entry is malformed. Emit one compact row
+                # per alert, with no raw control characters in terminal text.
                 printf '%s' "$body" | jq -cse '
-                    select(length == 1) | .[0] |
+                    def clean: gsub("[[:cntrl:]]"; " ") | gsub("^\\s+|\\s+$"; "");
+                    if length != 1 then error("invalid feed") else .[0] end |
                     if . == [] or . == {} then {}
-                    elif type == "object" and (.cat | tostring | test("^[0-9]+$"))
-                         and (.data == null or (.data | type == "array" and all(.[]; . == null or type == "string")))
-                    then . else error("invalid alert") end' 2>/dev/null
+                    else
+                        [if type == "array" then .[] else . end
+                         | select(type == "object" and (.cat | type == "number" or type == "string"))
+                         | .cat |= (tostring | clean) | select(.cat != "")
+                         | .title |= (if type == "string" then clean else "" end)
+                         | .id |= ((. // "") | tostring | clean)
+                         | .data |= [if type == "array" then .[] else . end
+                                     | strings | clean | select(length > 0)]]
+                        | if length == 0 then error("no readable alert") else .[] end
+                    end' 2>/dev/null
                 return $?
                 ;;
             *) return 1 ;;
@@ -509,15 +519,12 @@ while true; do
         sleep "$POLL_INTERVAL"
         continue
     fi
-    cat_val=$(printf '%s' "$response" | jq -r '.cat')
-
-    # Extract alert fields
-    alert_id=$(printf '%s' "$response" | jq -r '.id // ""' 2>/dev/null)
-    title=$(printf '%s' "$response" | jq -r '.title // ""' 2>/dev/null)
-    cities=$(printf '%s' "$response" | jq -c '[.data[]? | select(. != null and . != "") | gsub("^\\s+|\\s+$"; "")]' 2>/dev/null)
-    [[ -z "$cities" ]] && cities="[]"
-
-    handle_alert "$alert_id" "$cat_val" "$title" "$cities" "$now"
+    while IFS= read -r row; do
+        IFS=$'\x1f' read -r alert_id cat_val title cities < <(
+            printf '%s' "$row" | jq -r '[.id, .cat, .title, (.data | tojson)] | join("\u001f")'
+        )
+        handle_alert "$alert_id" "$cat_val" "$title" "$cities" "$now"
+    done <<< "$response"
 
     sleep "$POLL_INTERVAL"
 done
