@@ -683,9 +683,13 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
             $alert_data = $null
         }
         $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-        $alerts = @($alert_data) + @($alert_data.concurrent)
+        # Consider the nested pre-alert only after checking all active warnings.
+        $nestedPre = $alert_data.pre_alert
+        $alerts = @($alert_data) + @($alert_data.concurrent) + @($nestedPre)
         foreach ($alert_data in $alerts) {
             if (-not $alert_data) { continue }
+            $isNestedPre = [Object]::ReferenceEquals($nestedPre, $alert_data)
+            if ($isNestedPre -and $alert_segment) { continue }
             $alert_cat = [string]$alert_data.cat
             $alert_last_seen = [long]$alert_data.last_seen_unix
 
@@ -764,7 +768,7 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
 
                 # Build alert display
                 $red_bg = "${esc}[41;97m"
-                if ($filtered_cities.Count -gt 0 -or -not $all_cities -or $alert_cat -eq "14") {
+                if ($filtered_cities.Count -gt 0 -or -not $all_cities -or ($alert_cat -eq "14" -and -not $isNestedPre)) {
                     $separator = if ($alert_segment) { " · " } else { "`n" }
                     if ($filtered_cities.Count -le 3) {
                         $city_display = $filtered_cities -join " · "

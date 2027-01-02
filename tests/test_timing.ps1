@@ -55,6 +55,12 @@ function Test-StatusLine {
         $envs['RED_ALERT_STATE_DIR'] = $root
         $row = @{ cat = $Fields.Substring(6); title = 'Original title'; cities = @('Fixture')
                   cleared_unix = $now - 25; last_seen_unix = $now - 25; display_until_unix = 0 }
+        if ($row.cat -eq 'nested') {
+            $row.cat = '1'
+            $envs['RED_ALERT_MODE'] = 'normal'
+            $envs['RED_ALERT_CITIES'] = 'Haifa'
+            $row.pre_alert = @{cat = '14'; title = 'Fixture notice'; cities = @(); display_until_unix = $now + 60}
+        }
         if ($row.cat -eq 'startup') {
             $row.cat = '13'
             $payload.Remove('context_window')
@@ -117,6 +123,7 @@ try {
     foreach ($cat in $labels.Keys) {
         Test-StatusLine 'heavy' "alert-$cat" @($labels[$cat], 'Original title') @('ALL CLEAR')
     }
+    Test-StatusLine 'heavy' 'alert-nested' @('Fixture notice','PRE-ALERT') @('MISSILES','daemon ON')
     Test-StatusLine 'heavy' 'alert-startup' @('Transcript not found','INFILTRATION') @('ALL CLEAR')
     Test-StatusLine 'heavy' 'alert-infiltration' @('INFILTRATION','MISSILES','Second') @('ALL CLEAR')
     $five = '5h:82% (1h20m)'

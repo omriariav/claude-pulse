@@ -165,6 +165,17 @@ EOF
 output=$(run_pulse)
 assert_contains "$output" "Pre-alert" "priority matrix: pre-alert shown when main no city match"
 
+# A missing location list means the notice has no city restriction.
+cat > "$RED_ALERT_STATE_FILE" <<EOF
+{"cat":"1","cities":["Haifa"],"last_seen_unix":$now,"pre_alert":{"cat":"14","title":"Fixture notice","cities":[],"last_seen_unix":$now,"display_until_unix":$((now+120))}}
+EOF
+output=$(run_pulse)
+assert_contains "$output" "Fixture notice" "unscoped pre-alert survives filtered main"
+assert_not_contains "$output" "🟢" "unscoped pre-alert cannot look healthy"
+output=$(RED_ALERT_CITIES=Haifa run_pulse)
+assert_contains "$output" "MISSILES" "matching active alert still wins"
+assert_not_contains "$output" "Fixture notice" "lower-priority pre-alert hidden"
+
 # Old daemons marked 13 as cleared and set its display deadline to zero.
 now=$(date +%s)
 cat > "$RED_ALERT_STATE_FILE" <<EOF

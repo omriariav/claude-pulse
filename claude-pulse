@@ -946,7 +946,7 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
 
             # Winner selection matrix:
             # 1. Main active + city-specific cat + matching cities → red banner
-            # 2. Pre active + matching cities → yellow banner
+            # 2. Active pre-alert, local or without a city list → yellow banner
             # 3. Main active pre-alert → yellow banner
             # 4. Main recent + matching cities → red "Recent" text
             # 5. Else → daemon status only
@@ -957,7 +957,8 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
                [[ -n "$main_filtered" || ( -z "$main_cities_en" && -z "$main_cities_he" ) ]]; then
                 winner="main"; winner_cat="$main_cat"; winner_filtered="$main_filtered"
                 winner_first_seen="$main_first_seen"; winner_alert_id="$main_alert_id"; winner_state="active"
-            elif [[ "$pre_state" == "active" ]] && [[ -n "$pre_filtered" ]]; then
+            elif [[ "$pre_state" == active ]] &&
+                 [[ -n "$pre_filtered" || ( -z "$pre_cities_en" && -z "$pre_cities_he" ) ]]; then
                 winner="pre"; winner_cat="$pre_cat"; winner_filtered="$pre_filtered"
                 winner_first_seen="$pre_first_seen"; winner_alert_id="$pre_alert_id"; winner_state="active"
             elif [[ "$main_state" == "active" ]] && [[ "$main_cat" == "14" ]]; then
