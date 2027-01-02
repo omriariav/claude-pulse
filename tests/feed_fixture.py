@@ -197,6 +197,12 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         log = (tmp / "red_alert_daemon.log").read_text()
         assert log.count("Skipped entry without category or city: title=No place") == 1
         assert "Not Found" not in log
+        # The feed repeats an entry for a while. Log each one once.
+        for title in ("No place", "Other notice", "No place", "Other notice"):
+            poll(200, json.dumps([dict(title=title), dict(data=["Acre"])]).encode())
+        log = (tmp / "red_alert_daemon.log").read_text()
+        for title in ("No place", "Other notice"):
+            assert log.count(f"Skipped entry without category or city: title={title}") == 1, title
         # With a number, a warning without cities still reaches everyone.
         state.unlink()
         poll(200, json.dumps([dict(title="No place"), dict(cat=90, title="Everywhere")]).encode())

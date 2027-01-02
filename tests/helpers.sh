@@ -35,6 +35,8 @@ setup() {
     unset CLAUDE_PULSE_HIDE_RESET CLAUDE_PULSE_HIDE_DURATION
     # The dev's own settings.json must not replace the green sign with a hint.
     export CLAUDE_PULSE_HIDE_REFRESH_HINT=1
+    # The dev's own city list must not decide about a test's city filter.
+    export RED_ALERT_DISTRICTS_FILE="${TEST_TMPDIR}/no-districts.json"
     # Sandbox the spend cache so a real ~/.cache/spend-today/today.json never
     # adds a "day ~$X" segment to other suites' output. test_spend.sh points
     # this at its own file per-invocation.
@@ -50,7 +52,7 @@ cleanup() {
     unset RED_ALERT_CITIES RED_ALERT_MODE RED_ALERT_STATE_DIR RED_ALERT_STATE_FILE RED_ALERT_PID_FILE
     unset CLAUDE_PULSE_CACHE_DIR
     unset CLAUDE_PULSE_DEBUG_RATE_LIMITS CLAUDE_PULSE_DEBUG_RATE_LIMITS_FILE
-    unset CLAUDE_PULSE_SPEND_FILE
+    unset CLAUDE_PULSE_SPEND_FILE RED_ALERT_DISTRICTS_FILE
 }
 
 # Run claude-pulse with minimal JSON input

@@ -452,6 +452,7 @@ PGREP_MISS_THRESHOLD=3
 # Log transitions only. Keep polling at the normal cadence through outages.
 feed_failed=false
 status_write_failed=false
+skipped_entries=$'\n'
 
 # Touch heartbeat on startup to prevent immediate exit from stale file
 touch "$HEARTBEAT_FILE" 2>/dev/null
@@ -541,7 +542,12 @@ while true; do
             printf '%s' "$row" | jq -r '[.id, .cat, .title, (.data | tojson)] | join("\u001f")'
         )
         if [[ -z "$cat_val" ]]; then
-            log "Skipped entry without category or city: title=$title id=$alert_id"
+            # The feed repeats an entry at every poll. Log it once.
+            if [[ "$skipped_entries" != *$'\n'"$alert_id $title"$'\n'* ]]; then
+                log "Skipped entry without category or city: title=$title id=$alert_id"
+                (( ${#skipped_entries} < 10000 )) || skipped_entries=$'\n'
+                skipped_entries+="$alert_id $title"$'\n'
+            fi
             continue
         fi
         handle_alert "$alert_id" "$cat_val" "$title" "$cities" "$now"

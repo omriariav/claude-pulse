@@ -1385,6 +1385,54 @@ needs_refresh_timer() {
     return 0
 }
 
+# A name in RED_ALERT_CITIES that matches no official city never shows an alert.
+# Sets city_hint to a warning about it. Without a usable city list we do not
+# know, so there is no hint. The answer is saved until the filter or the list
+# changes: a redraw reads two lines. Matching is that of filter_alert_cities.
+check_city_filter() {
+    local list="${RED_ALERT_DISTRICTS_FILE:-$HOME/.claude/districts_eng.json}"
+    local saved_file="$_state_dir/city_filter_check" key saved="" names=""
+    city_hint=""
+    [[ "$RED_ALERT_MODE" != all && -n "$RED_ALERT_CITIES" && -f "$list" && -r "$list" ]] || return 0
+    key="$list|${RED_ALERT_CITIES//$'\n'/ }"
+    # "Newer", not "as old as": the list may have been half written back then.
+    if [[ "$saved_file" -nt "$list" ]]; then
+        { IFS= read -r saved; IFS= read -r city_hint; } 2>/dev/null < "$saved_file"
+        [[ "$saved" == "$key" ]] && return 0
+        city_hint=""
+    fi
+    if names=$(jq -r '[.[] | objects]
+            | map(.label | strings | select(. != "")) as $en
+            | map(.label_he | strings | select(. != "")) as $he
+            | if $en == [] or $he == [] then error("no cities") else ($en + $he)[] end' "$list" 2>/dev/null) &&
+        [[ -n "$names" ]]; then
+        prepare_city_terms
+        # A name with a built-in Hebrew form is known. Show plain ASCII only: the
+        # status line is English, and no filter may control the terminal.
+        city_hint=$({
+            printf '%s\n' "$names"
+            printf '%s\n' "$names" | tr '[:upper:]' '[:lower:]'
+        } | CITY_TERMS="$city_terms" LC_ALL=C awk '
+            BEGIN {
+                n = split(ENVIRON["CITY_TERMS"], term, "\n")
+                for (t = 1; t < n; t += 3) if (term[t+1] == "") missing[t] = 1
+            }
+            { for (t in missing) if (index($0, term[t])) delete missing[t] }
+            END {
+                if (n < 2) { print "Alerts: the city filter is empty"; exit }
+                for (t = 1; t < n; t += 3) if (t in missing && !count++) first = t
+                if (!count) exit
+                name = term[first+2]
+                if (name ~ /[^ -~]/ || length(name) > 40) name = "name " (first + 2) / 3 " in your filter"
+                else name = "\"" name "\""
+                print "Alerts: no known city matches " name (count > 1 ? " and " count - 1 " more" : "")
+            }')
+    fi
+    { printf '%s\n%s\n' "$key" "$city_hint" > "$saved_file.$$" &&
+        mv -f "$saved_file.$$" "$saved_file"; } 2>/dev/null || rm -f "$saved_file.$$" 2>/dev/null
+    return 0
+}
+
 # Alert status indicator (READ-ONLY — no launchctl/kill from statusline)
 alert_indicator=""
 _setup_hint=""
@@ -1432,7 +1480,10 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
             fi
         elif [[ -z "$alert_segment" && -z "$_feed_notice" ]]; then
             # Green would promise too much while something needs the user.
-            if needs_refresh_timer; then
+            check_city_filter
+            if [[ -n "$city_hint" ]]; then
+                _setup_hint="$city_hint"
+            elif needs_refresh_timer; then
                 _setup_hint="Alerts can be old: run /update-pulse"
             fi
             if [[ -n "$_setup_hint" ]]; then

@@ -938,7 +938,8 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
                 if ($env:RED_ALERT_MODE -eq "all" -or -not $env:RED_ALERT_CITIES) {
                     $filtered_cities = $all_cities
                 } else {
-                    $filters = $env:RED_ALERT_CITIES -split ',' | ForEach-Object { $_.Trim() }
+                    # An empty name, as after a last comma, would match every city.
+                    $filters = @($env:RED_ALERT_CITIES -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
                     $filtered_cities = @()
                     $hebrew_cities = @($alert_data.cities -replace '\p{Cc}', ' ')
                     for ($i = 0; $i -lt $all_cities.Count; $i++) {

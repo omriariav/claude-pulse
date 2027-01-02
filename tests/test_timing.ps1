@@ -295,6 +295,16 @@ try {
         $yellow = @{ cat = '10'; title = $flashTitles[0]; cities = $case[1]; display_until_unix = $until }
         Test-StatusLine 'minimal' 'cities-near' @($case[2].Replace('MISSILES', $nearText)) @() -Filter $case[0] -Colour yellow -State $yellow
     }
+    # An empty name in the filter must not match every city. Same as in Bash.
+    $far = @{ cat = '1'; title = ''; cities = @('Haifa'); display_until_unix = $until }
+    foreach ($filter in 'Eilat,', ',Eilat', 'Eilat,,Acre', 'Eilat, ,Acre', ',', ' , ') {
+        Test-StatusLine 'minimal' "filter[$filter]" @() @('MISSILES','Haifa') -Filter $filter -Colour none -State $far
+    }
+    foreach ($filter in 'Haifa,', ',,haifa') {
+        Test-StatusLine 'minimal' "filter[$filter]" @("MISSILES $dot Haifa") @() -Filter $filter -Colour red -State $far
+    }
+    $far.cities = @()
+    Test-StatusLine 'minimal' 'filter-no-city' @('MISSILES') @() -Filter ',' -Colour red -State $far
     Remove-Item (Join-Path $root 'red_alert_state.json')
     $five = '5h:82% (1h20m)'
     $seven = '7d:50% (2d4h)'

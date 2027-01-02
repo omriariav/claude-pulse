@@ -12,6 +12,10 @@ CACHE_DIR="$HOME/.cache/claude-pulse"
 STATE_DIR="$HOME/.local/state/claude-pulse"
 STAGING_DIR="${CACHE_DIR}/staging"
 LOG_FILE="${STATE_DIR}/update.log"
+RESTART_MARKER="${STATE_DIR}/daemon_restart_requested"
+DAEMON_LABEL="com.claude-pulse.red-alert"
+DAEMON_PLIST="$HOME/Library/LaunchAgents/${DAEMON_LABEL}.plist"
+RESTART_WAIT=15  # seconds to wait for a restarted daemon
 
 # Pinned allowed hosts for artifact downloads (prevents open redirect attacks)
 ALLOWED_HOSTS="github.com api.github.com"
@@ -310,8 +314,11 @@ apply_update() {
         return 1
     fi
 
-    # Request daemon restart (hook will handle it)
-    echo "$version" > "${STATE_DIR}/daemon_restart_requested" 2>/dev/null
+    # Request a daemon restart. The request stays until a restart worked. It must
+    # not fail: with the apply marker in place the next run would roll back.
+    if [[ "$OSTYPE" != darwin* ]] || red_alert_set_up; then
+        echo "$version" 2>/dev/null > "$RESTART_MARKER" || log "Could not request a daemon restart"
+    fi
 
     # Write notification for statusline badge and clear any stale notify-mode badge
     printf '%s\n%s' "$version" "$(date +%s)" > "${CACHE_DIR}/update_notification"
@@ -322,6 +329,9 @@ apply_update() {
     rm -f "$apply_marker"
 
     log "Applied v${version} successfully"
+
+    # The old daemon still runs. Replace it now, not at the next session start.
+    if [[ "$OSTYPE" == darwin* ]]; then handle_daemon_restart; fi
 }
 
 # Notify-only mode: stage but don't apply
@@ -331,16 +341,66 @@ notify_only() {
     printf '%s\n%s' "$version" "${STAGING_DIR}" > "${CACHE_DIR}/update_available"
 }
 
-# Handle daemon restart marker (called from SessionStart hook context)
-handle_daemon_restart() {
-    local restart_file="${STATE_DIR}/daemon_restart_requested"
-    if [[ -f "$restart_file" ]]; then
-        rm -f "$restart_file"
-        if [[ "$OSTYPE" == "darwin"* ]]; then
-            launchctl kickstart -k "gui/$(id -u)/com.claude-pulse.red-alert" 2>/dev/null || true
+# Print the PID of the running alert daemon, or fail. A PID file can be older than
+# the process that has its number now, so look at the command too.
+running_daemon() {
+    local pid
+    pid=$(cat "${STATE_DIR}/red_alert_daemon.pid" 2>/dev/null) || return 1
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+    [[ "$(ps -p "$pid" -o command= 2>/dev/null)" == *red-alert-daemon.sh* ]] || return 1
+    echo "$pid"
+}
+
+# install.sh creates the launchd file for everyone, so the file alone says
+# nothing. /setup-statusline adds the settings, to Claude Code and to that file.
+red_alert_set_up() {
+    [[ -n "${RED_ALERT_CITIES:-}${RED_ALERT_MODE:-}" ]] || running_daemon >/dev/null ||
+        grep -qE 'RED_ALERT_(CITIES|MODE)' "$DAEMON_PLIST" 2>/dev/null
+}
+
+# Wait for a daemon other than PID $1 that runs the installed version.
+wait_for_daemon() {
+    local old="$1" version pid i
+    version=$(sed -n '2s/.*v\([0-9.]*\).*/\1/p' "${CLAUDE_DIR}/red-alert-daemon.sh" 2>/dev/null) || version=""
+    for ((i = 0; i < RESTART_WAIT * 5; i++)); do
+        pid=$(running_daemon) || pid=""
+        if [[ -n "$pid" && "$pid" != "$old" &&
+              "$(cat "${STATE_DIR}/daemon_version" 2>/dev/null)" == "$version" ]]; then
+            return 0
         fi
-        log "Daemon restart triggered"
+        sleep 0.2
+    done
+    return 1
+}
+
+# Restart the daemon through launchd and check that the installed version runs.
+# Active warnings are in the state file, which a restart does not touch.
+restart_daemon() {
+    local old target
+    target="gui/$(id -u)/${DAEMON_LABEL}"
+    old=$(running_daemon) || old=""
+    if launchctl kickstart -k "$target" >/dev/null 2>&1 || running_daemon >/dev/null; then
+        if wait_for_daemon "$old"; then return 0; fi
+        # Better an old daemon than none.
+        if running_daemon >/dev/null; then return 1; fi
     fi
+    # No daemon at all. Start one, without -k, so that this cannot stop one.
+    launchctl list "$DAEMON_LABEL" >/dev/null 2>&1 || launchctl load "$DAEMON_PLIST" >/dev/null 2>&1 || true
+    launchctl kickstart "$target" >/dev/null 2>&1 || true
+    wait_for_daemon "$old"
+}
+
+# Handle the daemon restart marker, after an update and at a session start
+handle_daemon_restart() {
+    [[ -f "$RESTART_MARKER" ]] || return 0
+    if [[ "$OSTYPE" == darwin* ]] && red_alert_set_up; then
+        if ! restart_daemon; then
+            log "Daemon restart failed, the next session tries again"
+            return 0
+        fi
+        log "Daemon restarted"
+    fi
+    rm -f "$RESTART_MARKER"
 }
 
 # --- Main ---
