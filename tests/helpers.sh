@@ -14,6 +14,7 @@ RESET="\033[0m"
 setup() {
     TEST_TMPDIR=$(mktemp -d)
     # Override state/pid file locations for tests
+    export RED_ALERT_STATE_DIR="$TEST_TMPDIR"
     export RED_ALERT_STATE_FILE="${TEST_TMPDIR}/red_alert_state.json"
     export RED_ALERT_PID_FILE="${TEST_TMPDIR}/red_alert_daemon.pid"
     # Sandbox the cache dir so tests never read or write the developer's real
@@ -44,7 +45,7 @@ setup() {
 
 cleanup() {
     [[ -n "$TEST_TMPDIR" ]] && rm -rf "$TEST_TMPDIR"
-    unset RED_ALERT_CITIES RED_ALERT_MODE RED_ALERT_STATE_FILE RED_ALERT_PID_FILE
+    unset RED_ALERT_CITIES RED_ALERT_MODE RED_ALERT_STATE_DIR RED_ALERT_STATE_FILE RED_ALERT_PID_FILE
     unset CLAUDE_PULSE_CACHE_DIR
     unset CLAUDE_PULSE_DEBUG_RATE_LIMITS CLAUDE_PULSE_DEBUG_RATE_LIMITS_FILE
     unset CLAUDE_PULSE_SPEND_FILE
@@ -67,6 +68,7 @@ run_pulse() {
 # Fake a running daemon (write current PID to PID file so indicator shows 🔔 not 🔕)
 setup_mock_daemon() {
     echo $$ > "$RED_ALERT_PID_FILE"
+    printf '%s %s ok\n' "$$" "$(date +%s)" > "$RED_ALERT_STATE_DIR/feed_status"
 }
 
 # Write mock alert state file

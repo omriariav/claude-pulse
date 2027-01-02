@@ -672,7 +672,7 @@ if ($branch) {
 $alert_segment = ""
 if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
     # State/PID files use user-owned directory
-    $state_dir = if ($IsWindows) { Join-Path $env:LOCALAPPDATA "claude-pulse" } else { Join-Path $HOME ".local" "state" "claude-pulse" }
+    $state_dir = if ($env:RED_ALERT_STATE_DIR) { $env:RED_ALERT_STATE_DIR } elseif ($IsWindows -or $env:OS -eq "Windows_NT") { Join-Path $env:LOCALAPPDATA "claude-pulse" } else { Join-Path $HOME ".local" "state" "claude-pulse" }
     $state_file = Join-Path $state_dir "red_alert_state.json"
     $pid_file = Join-Path $state_dir "red_alert_daemon.pid"
 
@@ -711,7 +711,10 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
                 "13"  { $alert_icon = "✅"; $alert_label = "ALL CLEAR" }
                 "14"  { $alert_icon = "⚠️";  $alert_label = "PRE-ALERT" }
                 { $_ -match '^10[1-7]$' } { $alert_icon = "🔔"; $alert_label = "DRILL" }
-                default { $alert_icon = "⚠️";  $alert_label = "ALERT" }
+                default {
+                    $alert_icon = "⚠️"
+                    $alert_label = if ($alert_data.title) { $alert_data.title -replace '\p{Cc}', ' ' } else { "ALERT" }
+                }
             }
 
             # City name mapping (English → Hebrew)
@@ -777,14 +780,27 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
         } # end if ($alert_data)
     }
 
-    # Alert status indicator on 2nd line
-    if (-not $alert_segment) {
-        if ((Test-Path $pid_file) -and (Get-Content $pid_file -ErrorAction SilentlyContinue) -and
-            (try { Get-Process -Id (Get-Content $pid_file) -ErrorAction Stop; $true } catch { $false })) {
-            $alert_segment = "`n${esc}[32m🟢 Alerts daemon ON${reset}"
-        } else {
-            $alert_segment = "`n${esc}[90m🔕 Alerts daemon not running${reset}"
+    # Match the daemon's PID, timestamp and state, even if the previous
+    # version left a recent success in the same directory.
+    $daemonPid = Get-Content $pid_file -ErrorAction SilentlyContinue
+    if ($daemonPid -match '^[1-9][0-9]*$' -and (Test-AmqLaunchAlive $daemonPid)) {
+        $feed = Get-Content (Join-Path $state_dir 'feed_status') -Raw -ErrorAction SilentlyContinue
+        $notice = 'Alerts feed stale'
+        if ($feed -match '^([0-9]+) ([1-9][0-9]{0,10}) (ok|checking)\r?\n?$' -and $Matches[1] -eq $daemonPid) {
+            $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]$Matches[2]
+            if ($age -ge 0 -and $age -lt 30) {
+                $notice = if ($Matches[3] -eq 'ok') { '' } else { 'Checking alerts feed' }
+            }
         }
+        if ($notice) {
+            if ($alert_cat -eq '13') { $alert_segment = '' }
+            $separator = if ($alert_segment) { ' ' } else { "`n" }
+            $alert_segment += "$separator${esc}[33m🟡 $notice${reset}"
+        } elseif (-not $alert_segment) {
+            $alert_segment = "`n${esc}[32m🟢 Alerts daemon ON${reset}"
+        }
+    } elseif (-not $alert_segment) {
+        $alert_segment = "`n${esc}[90m🔕 Alerts daemon not running${reset}"
     }
 }
 

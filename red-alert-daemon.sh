@@ -9,9 +9,10 @@ STATE_FILE="${STATE_DIR}/red_alert_state.json"
 PID_FILE="${STATE_DIR}/red_alert_daemon.pid"
 LOG_FILE="${STATE_DIR}/red_alert_daemon.log"
 VERSION_FILE="${STATE_DIR}/daemon_version"
+FEED_FILE="${STATE_DIR}/feed_status"
 DAEMON_VERSION=$(sed -n '2s/.*v\([0-9.]*\).*/\1/p' "$0" 2>/dev/null)
 POLL_INTERVAL="${RED_ALERT_POLL_INTERVAL:-2}"
-API_URL="https://www.oref.org.il/warningMessages/alert/alerts.json"
+API_URL="https://www.oref.org.il/warningMessages/alert/Alerts.json"
 
 # Mock data for testing (cycles through these)
 MOCK_SCENARIOS=(
@@ -349,6 +350,59 @@ cities_match_filter() {
     return 1
 }
 
+# Keep the feed clock separate from the last alert and the statusline heartbeat.
+# A previous process's success must never make a newly started daemon look ready.
+write_feed_status() {
+    local tmp
+    tmp=$(mktemp "${FEED_FILE}.XXXXXX") || return 1
+    if ! { printf '%s %s %s\n' "$$" "$1" "$2" > "$tmp" &&
+           [[ ! -d "$FEED_FILE" ]] && mv -f "$tmp" "$FEED_FILE"; }; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+# curl resolves relative Location values for redirect_url. Check the destination
+# BEFORE the next request. -q disables ~/.curlrc (including implicit -L).
+read_feed() {
+    local url="$API_URL" result meta body remaining hop deadline=$((SECONDS + 3))
+    for ((hop = 0; hop <= 3; hop++)); do
+        remaining=$((deadline - SECONDS))
+        (( remaining > 0 )) || return 1
+        result=$(set -o pipefail
+            curl -q -s --globoff --proto '=https' --max-time "$remaining" \
+                -H "Referer: https://www.oref.org.il/" \
+                -H "User-Agent: Mozilla/5.0" -H "Cache-Control: no-cache" \
+                -w $'\n%{http_code} %{redirect_url}' "$url" |
+                LC_ALL=C tr -d '\000') || return 1
+        meta=${result##*$'\n'}
+        case "${meta%% *}" in
+            301|302|303|307|308)
+                url=${meta#* }
+                [[ "$url" == https://www.oref.org.il/* ]] || return 1
+                ;;
+            200)
+                body=${result%$'\n'*}
+                body=${body#$'\xef\xbb\xbf'}
+                # Quiet 200s can be entirely empty, including after BOM removal.
+                if [[ -z "${body//[$' \t\r\n']/}" ]]; then
+                    return 0
+                fi
+                # Reject error pages, partial JSON and unrelated response shapes.
+                printf '%s' "$body" | jq -cse '
+                    select(length == 1) | .[0] |
+                    if . == [] or . == {} then {}
+                    elif type == "object" and (.cat | tostring | test("^[0-9]+$"))
+                         and (.data == null or (.data | type == "array" and all(.[]; . == null or type == "string")))
+                    then . else error("invalid alert") end' 2>/dev/null
+                return $?
+                ;;
+            *) return 1 ;;
+        esac
+    done
+    return 1
+}
+
 # Atomic singleton lock (mkdir is atomic — only one process wins)
 # PID stored inside lock dir so ownership is coupled with the lock
 LOCK_DIR="${STATE_DIR}/daemon.lock"
@@ -383,6 +437,7 @@ fi
 
 # We hold the lock — write PID immediately (inside lock dir + state dir)
 echo $$ > "$LOCK_PID"
+write_feed_status "$(date +%s)" checking 2>/dev/null || log "Cannot initialize feed status"
 echo $$ > "$PID_FILE"
 [[ -n "$DAEMON_VERSION" ]] && echo "$DAEMON_VERSION" > "$VERSION_FILE"
 log "Daemon started (PID $$, v${DAEMON_VERSION:-unknown}, mode=${RED_ALERT_MODE:-normal})"
@@ -395,10 +450,9 @@ DAEMON_START_TIME=$(date +%s)
 PGREP_MISS_COUNT=0
 PGREP_MISS_THRESHOLD=3
 
-# API failure tracking — exponential backoff, daemon never dies
-# Tiers: 1-10 = 2s, 11+ = 10s (capped so main loop liveness checks run)
-# First valid JSON response resets to normal 2s polling
-API_FAIL_COUNT=0
+# Log transitions only. Keep polling at the normal cadence through outages.
+feed_failed=false
+status_write_failed=false
 
 # Touch heartbeat on startup to prevent immediate exit from stale file
 touch "$HEARTBEAT_FILE" 2>/dev/null
@@ -466,58 +520,37 @@ while true; do
         continue
     fi
 
-    # Normal/all mode: poll the API
-    response=$(curl -s --max-time 5 \
-        -H "Referer: https://www.oref.org.il/" \
-        -H "User-Agent: Mozilla/5.0" \
-        -H "Cache-Control: no-cache" \
-        "$API_URL" 2>/dev/null)
-
-    # Strip UTF-8 BOM and null bytes
-    response=$(echo "$response" | sed 's/^\xEF\xBB\xBF//' | tr -d '\0')
-
-    # Track consecutive failures — only empty response or invalid JSON counts as failure
-    # Valid JSON (even without .cat) means the API is reachable — reset counter
-    _is_failure=false
-    if [[ -z "$response" ]] || ! echo "$response" | jq empty 2>/dev/null; then
-        _is_failure=true
-    else
-        # Valid JSON response — API is reachable, reset backoff
-        API_FAIL_COUNT=0
-    fi
-
-    if [[ "$_is_failure" == "true" ]]; then
-        ((API_FAIL_COUNT++))
-        # Exponential backoff — daemon stays alive, self-heals on network recovery
-        # Sleep here then continue to top of main loop where liveness checks run
-        if (( API_FAIL_COUNT <= 10 )); then
-            sleep "$POLL_INTERVAL"
-        elif (( API_FAIL_COUNT <= 20 )); then
-            sleep 10
-        elif (( API_FAIL_COUNT <= 30 )); then
-            sleep 10  # cap at 10s per iteration; 30 iterations ≈ 5 min total
-        else
-            if (( API_FAIL_COUNT == 31 )); then
-                log "API unreachable, entering slow backoff (will resume on network recovery)"
-            fi
-            sleep 10  # stay at 10s — main loop liveness checks run every iteration
+    if ! response=$(read_feed); then
+        if [[ "$feed_failed" == false ]]; then
+            log "Alert feed read failed, retrying"
+            feed_failed=true
         fi
-        continue
-    fi
-
-    # Check if response has alert data
-    cat_val=$(echo "$response" | jq -r '.cat // ""' 2>/dev/null)
-
-    if [[ -z "$cat_val" ]] || [[ "$cat_val" == "null" ]]; then
-        # No active alert — preserve last state but don't update last_seen_unix
         sleep "$POLL_INTERVAL"
         continue
     fi
 
+    # Sample after curl returns, including when a request spans system sleep.
+    now=$(date +%s)
+    if [[ "$feed_failed" == true ]]; then
+        log "Alert feed recovered"
+        feed_failed=false
+    fi
+    if write_feed_status "$now" ok 2>/dev/null; then
+        status_write_failed=false
+    elif [[ "$status_write_failed" == false ]]; then
+        log "Cannot update feed status"
+        status_write_failed=true
+    fi
+    if [[ -z "$response" || "$response" == "{}" ]]; then
+        sleep "$POLL_INTERVAL"
+        continue
+    fi
+    cat_val=$(printf '%s' "$response" | jq -r '.cat')
+
     # Extract alert fields
-    alert_id=$(echo "$response" | jq -r '.id // ""' 2>/dev/null)
-    title=$(echo "$response" | jq -r '.title // ""' 2>/dev/null)
-    cities=$(echo "$response" | jq -c '[.data[]? | select(. != null and . != "") | gsub("^\\s+|\\s+$"; "")]' 2>/dev/null)
+    alert_id=$(printf '%s' "$response" | jq -r '.id // ""' 2>/dev/null)
+    title=$(printf '%s' "$response" | jq -r '.title // ""' 2>/dev/null)
+    cities=$(printf '%s' "$response" | jq -c '[.data[]? | select(. != null and . != "") | gsub("^\\s+|\\s+$"; "")]' 2>/dev/null)
     [[ -z "$cities" ]] && cities="[]"
 
     # Handle alert categories
@@ -573,7 +606,11 @@ while true; do
             fi
             ;;
         *)
-            log "Unknown category: $cat_val"
+            # Preserve a new category's own title without guessing its type or sound.
+            if [[ "$cities" != "[]" ]] && ! is_resolution_title "$title"; then
+                cities_en=$(translate_cities "$cities")
+                write_state "$(build_state "$alert_id" "$cat_val" "$title" "$cities" "$cities_en" "$now" 0)"
+            fi
             ;;
     esac
 

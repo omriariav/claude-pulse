@@ -50,6 +50,13 @@ function Test-StatusLine {
         'CLAUDE_PULSE_HIDE_DURATION','CLAUDE_PULSE_DEBUG_RATE_LIMITS','CLAUDE_PULSE_DEBUG_RATE_LIMITS_FILE') {
         $envs.Remove($key)
     }
+    if ($Fields -like 'feed-*') {
+        $envs['RED_ALERT_MODE'] = 'all'
+        $envs['RED_ALERT_STATE_DIR'] = $root
+        Set-Content (Join-Path $root 'red_alert_daemon.pid') "$PID" -Encoding ascii
+        $stamp = if ($Fields -eq 'feed-ok') { $now } else { $now - 31 }
+        Set-Content (Join-Path $root 'feed_status') "$PID $stamp ok" -Encoding ascii
+    }
     if ($Hide) { $envs["CLAUDE_PULSE_HIDE_$Hide"] = '1' }
     if ($Fields -eq 'debug') {
         $envs['CLAUDE_PULSE_DEBUG_RATE_LIMITS'] = '1'
@@ -89,6 +96,8 @@ try {
     $five = '5h:82% (1h20m)'
     $seven = '7d:50% (2d4h)'
     foreach ($density in 'minimal','regular','heavy','taboola') {
+        Test-StatusLine $density 'feed-stale' @('Alerts feed stale') @('daemon ON')
+        Test-StatusLine $density 'feed-ok' @([char]::ConvertFromUtf32(0x1F7E2)) @('feed stale')
         $compact = $density -in @('minimal','taboola')
         $time = if ($compact) { '1h23m' } else { "$watch 1h23m" }
         $absent = @()
