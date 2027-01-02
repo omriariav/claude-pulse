@@ -187,7 +187,12 @@ for density in minimal regular heavy taboola; do
     assert_contains "$output" "[41;97m" "$density: urgent background"
     assert_not_contains "$output" "All clear" "$density: never clear"
 done
+printf '%s %s ok\n' "$$" "$((now-60))" > "$TEST_TMPDIR/feed_status"
 output=$(run_pulse)
+assert_contains "$output" "Alerts feed stale" "feed warning alongside legacy 13"
+assert_contains "$output" "INFILTRATION" "outage must not suppress cached infiltration"
+assert_contains "$output" "[41;97m" "cached infiltration remains red"
+setup_mock_daemon
 assert_contains "$output" "חדירת מחבלים" "heavy: includes original title"
 setup_mock_state "13" '["חיפה"]'
 assert_not_contains "$(run_pulse)" "INFILTRATION" "13 respects the city filter"

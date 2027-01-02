@@ -55,6 +55,11 @@ function Test-StatusLine {
         $envs['RED_ALERT_STATE_DIR'] = $root
         $row = @{ cat = $Fields.Substring(6); title = 'Original title'; cities = @('Fixture')
                   cleared_unix = $now - 25; last_seen_unix = $now - 25; display_until_unix = 0 }
+        if ($row.cat -eq 'outage') {
+            $row.cat = '13'
+            Set-Content (Join-Path $root 'red_alert_daemon.pid') "$PID" -Encoding ascii
+            Set-Content (Join-Path $root 'feed_status') "$PID $($now - 60) ok" -Encoding ascii
+        }
         if ($row.cat -eq 'nested') {
             $row.cat = '1'
             $envs['RED_ALERT_MODE'] = 'normal'
@@ -130,6 +135,7 @@ try {
     $five = '5h:82% (1h20m)'
     $seven = '7d:50% (2d4h)'
     foreach ($density in 'minimal','regular','heavy','taboola') {
+        Test-StatusLine $density 'alert-outage' @('INFILTRATION','Alerts feed stale') @('ALL CLEAR','daemon ON')
         Test-StatusLine $density 'alert-13' @('INFILTRATION') @('ALL CLEAR')
         Remove-Item (Join-Path $root 'red_alert_state.json')
         Test-StatusLine $density 'feed-stale' @('Alerts feed stale') @('daemon ON')
