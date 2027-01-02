@@ -83,10 +83,14 @@ reset; alert 10 "$near"; alert 10 "$enter"
 assert_equals "$(played)" "early go " "enter after move near plays both"
 alert 10 "$enter"; alert 10 "הסתגרו במבנה"; alert 10 "$near"
 assert_equals "$(played)" "early go " "repeats within the cooldown are silent"
-age enter 50; alert 10 "$enter"
-assert_equals "$(played)" "early go " "enter is silent for 60 seconds"
-age enter 61; alert 10 "$enter"
-assert_equals "$(played)" "early go go " "enter plays again after 60 seconds"
+# A fixed clock for the two edges: age and play_sound read the same second.
+NOW=$(command date +%s)
+date() { if [[ "$*" == "+%s" ]]; then echo "$NOW"; else command date "$@"; fi; }
+age enter 59; alert 10 "$enter"
+assert_equals "$(played)" "early go " "enter is silent at 59 seconds"
+age enter 60; alert 10 "$enter"
+assert_equals "$(played)" "early go go " "enter plays again at 60 seconds"
+unset -f date
 reset; alert 10 "$enter"; alert 1 ""; alert 1 ""
 assert_equals "$(played)" "go go " "enter does not silence a missile alert"
 reset; alert 1 ""; alert 10 "$enter"; alert 1 ""
