@@ -720,7 +720,7 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
                     { $_ -match '^(10[1-7]|110|113)$' } { $alert_icon = "🔔"; $alert_label = "DRILL" }
                     default { $alert_icon = "⚠️"; $alert_label = "ALERT" }
                 }
-                if ($alert_cat -eq '14' -and $alert_data.title -notmatch '^(בדקות הקרובות צפויות להתקבל התרעות|התרעה מוקדמת$)') {
+                if ($alert_cat -eq '14' -and $alert_data.title -notmatch '^(בדקות הקרובות צפויות להתקבל התרעות (באזורים הבאים:|באזורך)|התרעה מוקדמת)$') {
                     $alert_label = 'ALERT'
                 }
                 if ($alert_data.title -and ($alert_label -in 'ALERT','PRE-ALERT' -or $env:CLAUDE_PULSE_DENSITY -notin 'minimal','taboola')) {

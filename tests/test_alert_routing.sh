@@ -62,15 +62,93 @@ handle_alert enter 10 "היכנסו מייד למרחב המוגן" '["Test City
 assert_equals "$(jq -r '.cat' "$STATE_FILE")" 10 "entry instruction is a main alert"
 assert_contains "$(run_pulse)" "היכנסו מייד" "urgent title stays visible"
 assert_equals "$requested" pre_alert "urgent message keeps its sound"
-for title in "יש להמשיך לשהות במרחב המוגן" "אירוע רדיולוגי - הסתגרו במבנה"; do
+# Independent expectations for the entire official flash list, in fixture order.
+flash_cases=$(cat <<'FLASH'
+red|איום מלבנון - התקרבו למרחב מוגן
+red|אירוע במרחב המרכז למחקר גרעיני - היכנסו למבנה
+red|אירוע במרחב הקרייה למחקר גרעיני  - היכנסו למבנה
+red|אירוע חדירת מחבלים
+red|אירוע חומרים מסוכנים - המשך הסתגרות במבנה
+red|אירוע חומרים מסוכנים - המשך שהייה במבנה
+red|אירוע צונמי - אין לשוב לחופי הים
+red|אירוע צונמי - הישארו הרחק מחוף הים
+red|אירוע רדיולוגי - הסתגרו במבנה
+red|אירוע רדיולוגי - הסתגרו במבנה!
+yellow|בדקות הקרובות צפויות להתקבל התרעות באזורים הבאים:
+yellow|בדקות הקרובות צפויות להתקבל התרעות באזורך
+red|הגברת המוכנות
+red|הגברת מוכנות
+red|הגברת מוכנות:
+red|היכנסו מיד למרחב המוגן
+red|היכנסו מייד למרחב המוגן
+red|הישמעו להנחיות פיקוד העורף
+red|המשיכו לשהות בסמיכות למרחב המוגן
+red|המשך שהייה במרחב המוגן
+red|המשך שהייה בסמוך למרחב המוגן
+red|הנחיות בעקבות רעידת האדמה
+red|התקרבו למרחב המוגן
+red|התקרבו למרחב מוגן
+red|חדירת מחבלים - אין לצאת מהמרחב המוגן
+red|יציאה ממרחב מוגן ושהייה בסמוך
+red|יש להישמע להנחיות פיקוד העורף
+red|יש להמשיך לשהות במרחב המוגן
+red|יש לשהות בסמיכות למרחב המוגן
+red|סכנת פיצוץ והדף חזק
+red|סכנת פיצוץ והדף חזק - היכנסו מייד למרחב המוגן
+red|סכנת פיצוץ והדף חזק - המשך שהייה במרחב המוגן
+red|סכנת פיצוץ והדף חזק - יש להמשיך לשהות במרחב המוגן
+red|פיקוד העורף מעדכן
+red|רעידת אדמה - הישארו בשטח פתוח
+red|שהו בסמוך למרחב המוגן
+red|שהו בסמוך למרחב מוגן
+red|שהייה בסמיכות למרחב מוגן
+red|שיבושים במערך ההתרעה - יש לשהות במרחב מוגן
+red|שיבושים במערך הצופרים - שהו במרחב המוגן
+red|שיבושים בצופרי פיקוד העורף
+red|שיבושים בצופרים
+FLASH
+)
+assert_equals "$(printf '%s\n' "$flash_cases" | cut -d'|' -f2-)" \
+    "$(jq -r '.flash[]' "$SCRIPT_DIR/tests/cat10-titles.json")" "colour table covers every flash title"
+while IFS='|' read -r expected title; do
     rm -f "$STATE_FILE"
+    requested=none
     handle_alert notice 10 "$title" '["Test City"]' "$(date +%s)"
     output=$(run_pulse)
-    assert_contains "$output" "$title" "instruction in force shown verbatim"
-    assert_not_contains "$output" "be prepared" "instruction is not a future warning"
-    assert_equals "$requested" pre_alert "instruction keeps its sound"
-    assert_equals "$(jq -r '.advisory' "$STATE_FILE")" true "instruction keeps advisory colour"
+    colour=missing
+    case "$output" in
+        *$'\033[41;97m'*) colour=red ;;
+        *$'\033[43;30m'*) colour=yellow ;;
+    esac
+    assert_equals "$colour" "$expected" "flash colour for $title"
+    assert_contains "$output" "$title" "flash title shown verbatim"
+    assert_equals "$requested" pre_alert "flash keeps its sound"
+done <<< "$flash_cases
+red|Unknown flash
+red|בדקות הקרובות צפויות להתקבל התרעות — extra instructions"
+# State left by older daemons: 3.7.1 stored every flash as 14, an unreleased
+# 3.8.0 build added "advisory". Main, nested and recent must follow the same rule.
+title="יש להמשיך לשהות במרחב המוגן"
+now=$(date +%s)
+seen="\"cities\":[\"Test City\"],\"last_seen_unix\":$now,\"first_seen_unix\":$now"
+active="$seen,\"display_until_unix\":$((now+120))"
+for density in minimal regular heavy taboola; do
+    for state in \
+        "{\"cat\":\"10\",\"advisory\":true,\"title\":\"$title\",$active}" \
+        "{\"cat\":\"14\",\"title\":\"$title\",$active}" \
+        "{\"cat\":\"1\",\"last_seen_unix\":0,\"pre_alert\":{\"cat\":\"14\",\"title\":\"$title\",$active}}"; do
+        printf '%s' "$state" > "$STATE_FILE"
+        output=$(run_pulse "" "$density")
+        assert_contains "$output" $'\033[41;97m'"⚠️ ALERT · $title" "$density stored instruction is red"
+        assert_not_contains "$output" $'\033[43;30m' "$density stored instruction is not yellow"
+    done
+    printf '%s' "{\"cat\":\"1\",\"last_seen_unix\":0,\"pre_alert\":{\"cat\":\"14\",\"title\":\"התרעה מוקדמת\",$active}}" > "$STATE_FILE"
+    assert_contains "$(run_pulse "" "$density")" $'\033[43;30m'"⚠️ Pre-alert" "$density nested advance notice stays yellow"
+    printf '%s' "{\"cat\":\"14\",\"title\":\"$title\",$seen,\"display_until_unix\":$((now-1))}" > "$STATE_FILE"
+    assert_contains "$(run_pulse "" "$density")" "Recent: ⚠️ ALERT · $title" "$density recent instruction keeps its title"
 done
+printf '%s' "{\"cat\":\"14\",\"title\":\"התרעה מוקדמת\",$seen,\"display_until_unix\":$((now-1))}" > "$STATE_FILE"
+assert_contains "$(run_pulse)" "Recent: ⚠️ PRE-ALERT" "recent advance notice keeps its label"
 rm -f "$STATE_FILE"
 handle_alert future 10 "בדקות הקרובות צפויות להתקבל התרעות באזורך" '["Test City"]' "$(date +%s)"
 assert_equals "$(jq -r '.cat' "$STATE_FILE")" 14 "future warning stored as pre-alert"

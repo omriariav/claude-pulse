@@ -5,7 +5,9 @@ $scriptPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'claude-pulse.ps1'
 $engine = (Get-Process -Id $PID).Path
 $watch = [char]0x23F1
 # Keep this test script ASCII for Windows PowerShell. Read the actual Hebrew fixture.
-$hebrewTitle = (Get-Content (Join-Path $PSScriptRoot 'cat10-titles.json') -Raw -Encoding UTF8 | ConvertFrom-Json).flash[0]
+$flashTitles = (Get-Content (Join-Path $PSScriptRoot 'cat10-titles.json') -Raw -Encoding UTF8 | ConvertFrom-Json).flash
+$hebrewTitle = $flashTitles[0]
+$advanceTitle = $flashTitles[11]
 
 function Test-StatusLine {
     param($Density, $Fields, [string[]]$Want, [string[]]$Absent, $Hide = '', $Width = 120)
@@ -60,6 +62,14 @@ function Test-StatusLine {
         if ($row.cat -eq 'hebrew') {
             $row.cat = '10'
             $row.title = $hebrewTitle
+        }
+        if ($row.cat -eq 'advance') {
+            $row.cat = '14'
+            $row.title = $advanceTitle
+        }
+        if ($row.cat -eq 'extended') {
+            $row.cat = '14'
+            $row.title = "$advanceTitle extra"
         }
         if ($row.cat -eq 'outage') {
             $row.cat = '13'
@@ -139,6 +149,8 @@ try {
         Test-StatusLine 'heavy' "alert-$cat" @($labels[$cat], 'Original title') $absent
     }
     Test-StatusLine 'minimal' 'alert-hebrew' @($hebrewTitle) @('PRE-ALERT','ALL CLEAR')
+    Test-StatusLine 'minimal' 'alert-advance' @("PRE-ALERT $([char]0xB7) $advanceTitle") @('ALL CLEAR')
+    Test-StatusLine 'minimal' 'alert-extended' @("ALERT $([char]0xB7) $advanceTitle extra") @('PRE-ALERT','ALL CLEAR')
     Test-StatusLine 'heavy' 'alert-nested' @('Fixture notice') @('MISSILES','daemon ON','PRE-ALERT')
     Test-StatusLine 'heavy' 'alert-startup' @('Transcript not found','INFILTRATION') @('ALL CLEAR')
     Test-StatusLine 'heavy' 'alert-infiltration' @('INFILTRATION','MISSILES','Second') @('ALL CLEAR')
