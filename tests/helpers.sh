@@ -91,6 +91,15 @@ setup_expired_state() {
     setup_mock_state "$cat" "$cities_json" "ירי רקטות וטילים" "$expired_time"
 }
 
+# The English text the status line must show for a Hebrew title. The list is
+# separate from the one in the code, so that a change there is noticed. Outside
+# the C locale, awk on macOS calls different Hebrew strings equal.
+UNKNOWN_TITLE="Home Front Command alert, check the app"
+en_title() {
+    TITLE="$1" LC_ALL=C awk -F'\t' -v unknown="$UNKNOWN_TITLE" '$1 == ENVIRON["TITLE"] { print $2; found = 1; exit }
+        END { if (!found) print unknown }' "$SCRIPT_DIR/tests/alert-titles.tsv"
+}
+
 assert_contains() {
     local output="$1"
     local expected="$2"

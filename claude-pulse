@@ -585,13 +585,15 @@ evaluate_alert() {
 # Read RED_ALERT_CITIES once per run, not once per city. A large alert can name
 # 1500 cities, and the next redraw can cancel a statusline that is too slow.
 # SYNC: keep in sync with red-alert-daemon.sh:cities_match_filter()
-# Sets city_terms: two lines per filter, its lower-case text and the Hebrew name.
+# Sets city_terms: three lines per filter, its lower-case text, the Hebrew name
+# and the text as written.
 prepare_city_terms() {
-    local filter hebrew city_filters
+    local filter hebrew written city_filters
     city_terms=""
     IFS=',' read -ra city_filters <<< "$RED_ALERT_CITIES"
     for filter in "${city_filters[@]}"; do
-        filter=$(echo "$filter" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+        written=$(echo "$filter" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        filter=$(echo "$written" | tr '[:upper:]' '[:lower:]')
         [[ -z "$filter" ]] && continue
         # Map English filter to Hebrew for cross-language matching
         hebrew=""
@@ -626,14 +628,15 @@ prepare_city_terms() {
             "givatayim") hebrew="גבעתיים" ;;
             "hod hasharon") hebrew="הוד השרון" ;;
         esac
-        city_terms+="${filter}"$'\n'"${hebrew}"$'\n'
+        city_terms+="${filter}"$'\n'"${hebrew}"$'\n'"${written}"$'\n'
     done
 }
 
 # Filter alert cities based on RED_ALERT_CITIES config
 # Args: $1=cities_en (newline-sep), $2=cities_he (newline-sep)
 # Reads: RED_ALERT_MODE, RED_ALERT_CITIES, city_terms globals
-# Outputs: filtered city list on stdout
+# Outputs: filtered city list on stdout, with a tab and the English filter if
+# the city was found through its Hebrew name
 filter_alert_cities() {
     # If cities_en is missing, Hebrew cities are both display and match source
     local all_cities="${1:-$2}"
@@ -660,11 +663,14 @@ filter_alert_cities() {
         { hebrew[++hebrews] = $0 }
         END {
             n = split(ENVIRON["CITY_TERMS"], term, "\n")
-            for (i = 1; i <= cities; i++)
-                for (t = 1; t < n; t += 2)
-                    if ((term[t+1] != "" && index(hebrew[i], term[t+1])) ||
-                        index(hebrew[i], term[t]) || index(lower[i], term[t]) ||
-                        index(city[i], term[t])) { print city[i]; break }
+            for (i = 1; i <= cities; i++) {
+                found = 0; name = ""
+                for (t = 1; t < n && name == ""; t += 3)
+                    if (term[t+1] != "" && index(hebrew[i], term[t+1])) { found = 1; name = "\t" term[t+2] }
+                    else if (index(hebrew[i], term[t]) || index(lower[i], term[t]) ||
+                             index(city[i], term[t])) found = 1
+                if (found) print city[i] name
+            }
         }'
 }
 
@@ -707,24 +713,199 @@ is_move_near_title() {
     esac
 }
 
-# Draw one warning. Args: $1=active or recent, $2=background, $3=label,
-# $4=cities, $5=first seen. Reads: alert_icon, alert_test_prefix, now.
-draw_alert() {
-    local state="$1" background="$2" label="$3" cities="$4" first_seen="$5"
-    local count shown text=$C_RED dot="🔴"
-    if [[ "$state" == recent ]]; then
-        [[ "$background" == "$C_YELLOW_BG" ]] && { text=$C_YELLOW; dot="🟡"; }
-        shown=$(echo "$cities" | head -2 | tr '\n' ',' | sed 's/,$//' | sed 's/,/ · /g')
-        alert_segment="\n${text}${dot} Recent: ${alert_icon} ${label} · ${shown} · $(( (now - first_seen) / 60 ))m ago${reset}"
+# The status line is English only. One fixed text for each official title, no
+# translation at run time. Hebrew|English|kind, with the spelling of
+# normal_title. "threat" and "do" may be joined as "<threat> - <do>", "place"
+# only names the threat in "איום מ<place>".
+# SYNC: claude-pulse.ps1 has the same lines, test_alert_titles.sh compares them.
+ALERT_TITLES='
+ירי רקטות וטילים|Rocket and missile fire|threat
+חדירת כלי טיס עוין|Hostile aircraft intrusion|threat
+כלי טיס עוין|Hostile aircraft intrusion|threat
+חדירת מחבלים|Terrorist infiltration|threat
+אירוע חדירת מחבלים|Terrorist infiltration event|threat
+רעידת אדמה|Earthquake|threat
+צונמי|Tsunami|threat
+חשש לצונמי|Fear of tsunami|threat
+אירוע צונמי|Tsunami event|threat
+אירוע רדיולוגי|Radiological event|threat
+אירוע חומרים מסוכנים|Hazardous materials event|threat
+חומרים מסוכנים|Hazardous materials|threat
+סכנת פיצוץ והדף חזק|Danger of explosion and strong blast|threat
+ירי בלתי קונבנציונלי|Non-conventional fire|threat
+תרגיל ירי רקטות וטילים|Rocket and missile fire drill|threat
+תרגיל חדירת כלי טיס עוין|Hostile aircraft intrusion drill|threat
+תרגיל רעידת אדמה|Earthquake drill|threat
+תרגיל צונמי|Tsunami drill|threat
+תרגיל חומרים מסוכנים|Hazardous materials drill|threat
+תרגיל חדירת מחבלים|Terrorist infiltration drill|threat
+היכנסו למרחב המוגן|Enter the protected space|do
+היכנסו למרחב מוגן|Enter a protected space|do
+היכנסו מיד למרחב המוגן|Enter the protected space now|do
+היכנסו מיד למרחב מוגן|Enter a protected space now|do
+היכנסו למבנה|Enter a building|do
+הסתגרו במבנה|Seclude indoors|do
+הסתגרו מיד במבנה|Seclude indoors immediately|do
+המשך הסתגרות במבנה|Stay shut inside the building|do
+המשך שהייה במבנה|Stay inside the building|do
+המשך שהייה במרחב המוגן|Stay in the protected space|do
+יש להמשיך לשהות במרחב המוגן|Stay in the protected space|do
+שהו במרחב המוגן|Stay in the protected space|do
+יש לשהות במרחב מוגן|Stay in a protected space|do
+אין לצאת מהמרחב המוגן|Do not leave the protected space|do
+המשיכו לשהות בסמיכות למרחב המוגן|Stay near the protected space|do
+המשך שהייה בסמוך למרחב המוגן|Stay near the protected space|do
+יש לשהות בסמיכות למרחב המוגן|Stay near the protected space|do
+שהו בסמוך למרחב המוגן|Stay near the protected space|do
+שהו בסמוך למרחב מוגן|Stay near a protected space|do
+שהייה בסמיכות למרחב מוגן|Stay near a protected space|do
+יציאה ממרחב מוגן ושהייה בסמוך|You may leave the protected space but must stay near it|do
+התקרבו למרחב המוגן|Move near the protected space|do
+התקרבו למרחב מוגן|Move near a protected space|do
+צאו לשטח פתוח|Go out to an open area|do
+הישארו בשטח פתוח|Stay in an open area|do
+התרחקו מיד מחוף הים|Move away from the beach now|do
+התרחקו מחוף הים|Move away from the beach|do
+הישארו הרחק מחוף הים|Stay far from the seashore|do
+אין לשוב לחופי הים|Do not return to the beaches|do
+הישמעו להנחיות פיקוד העורף|Follow the Home Front Command instructions|do
+יש להישמע להנחיות פיקוד העורף|Follow the Home Front Command instructions|do
+לבנון|Lebanon|place
+סוריה|Syria|place
+איראן|Iran|place
+עיראק|Iraq|place
+תימן|Yemen|place
+עזה|Gaza|place
+רצועת עזה|the Gaza Strip|place
+אירוע במרחב המרכז למחקר גרעיני - היכנסו למבנה|Event in the Soreq nuclear research center area: enter a building|title
+אירוע במרחב הקרייה למחקר גרעיני - היכנסו למבנה|Event in the Negev nuclear research center area: enter a building|title
+אירוע רדיולוגי - הסתגרו במבנה|Radiological event: seclude indoors immediately|title
+אירוע רדיולוגי - הסתגרו במבנה!|Radiological event: seclude indoors immediately|title
+בדקות הקרובות צפויות להתקבל התרעות באזורים הבאים:|Alerts expected in the listed areas in the coming minutes|title
+בדקות הקרובות צפויות להתקבל התרעות באזורך|Alerts expected in your area in the coming minutes|title
+הגברת המוכנות|Increasing readiness|title
+הגברת מוכנות|Increasing readiness|title
+הגברת מוכנות:|Increasing readiness|title
+הנחיות בעקבות רעידת האדמה|Instructions following the earthquake|title
+פיקוד העורף מעדכן|Home Front Command update|title
+שיבושים במערך ההתרעה - יש לשהות במרחב מוגן|Alert system disruptions: stay in a protected space|title
+שיבושים במערך הצופרים - שהו במרחב המוגן|Siren system disruptions: stay in the protected space|title
+שיבושים בצופרי פיקוד העורף|Home Front Command siren disruptions|title
+שיבושים בצופרים|Siren disruptions|title
+אירוע במרכז למחקר גרעיני - אין הנחיות לציבור|Soreq nuclear research center event: no instructions for the public|title
+אירוע במרכז למחקר גרעיני בשורק - ניתן לצאת ממבנים|Soreq nuclear research center event: you may leave buildings|title
+אירוע בקריה למחקר גרעיני - אין הנחיות לציבור|Negev nuclear research center event: no instructions for the public|title
+אירוע בקריה למחקר גרעיני - ניתן לחזור לבתים|Negev nuclear research center event: you may return home|title
+אירוע בקריה למחקר גרעיני בנגב - ניתן לצאת ממבנים|Negev nuclear research center event: you may leave buildings|title
+אירוע חדירת מחבלים הסתיים|Terrorist infiltration event over|title
+אירוע חומרים מסוכנים - הסכנה באזורכם חלפה|Hazardous materials event: the danger in your area has passed|title
+אירוע כלי טיס עוין הסתיים|Hostile aircraft event over|title
+בעקבות רעידת האדמה - הנחיות לחזרה למבנים|After the earthquake: instructions for returning to buildings|title
+האירוע הסתיים|Event over|title
+הוסר החשש לחדירת מחבלים|Terrorist infiltration no longer suspected|title
+הסרת אזהרת צונמי|Tsunami warning lifted|title
+הסתיים אירוע חדירת מחבלים - ניתן לצאת מהבתים|Terrorist infiltration event over: you may leave your homes|title
+הצופרים חזרו לפעול|The sirens are working again|title
+התרעה על צונמי - ניתן לחזור לשגרה|Tsunami alert: you may return to routine|title
+התרעה על רעידת אדמה - ניתן לחזור לשגרה|Earthquake alert: you may return to routine|title
+התרעת שווא על רעידת אדמה|False earthquake alert|title
+חדירת כלי טיס עוין - האירוע הסתיים|Hostile aircraft intrusion: event over|title
+חדירת מחבלים - החשש הוסר|Terrorist infiltration: no longer suspected|title
+חומרים מסוכנים - האירוע הסתיים|Hazardous materials: event over|title
+ירי רקטות וטילים - האירוע הסתיים|Rocket and missile fire: event over|title
+מערך הצופרים חזר לפעול|The siren system is working again|title
+ניתן לצאת מהמרחב המוגן|You may leave the protected space|title
+ניתן לצאת מהמרחב המוגן אך יש להישאר בקרבתו|You may leave the protected space but must stay near it|title
+סיום אירוע במרכז למחקר גרעיני בשורק|Soreq nuclear research center event over|title
+סיום אירוע בקרייה למחקר גרעיני בנגב|Negev nuclear research center event over|title
+סיום אירוע חומרים מסוכנים|Hazardous materials event over|title
+סיום אירוע סכנת פיצוץ והדף|Explosion and blast danger over|title
+סיום שהייה במרחב המוגן|End of stay in the protected space|title
+סיום שהייה בסמוך למרחב המוגן|End of stay near the protected space|title
+סיום שהייה בסמיכות למרחב המוגן|End of stay near the protected space|title
+סכנת פיצוץ והדף חזק - ניתן לצאת מהמרחב המוגן|Danger of explosion and strong blast: you may leave the protected space|title
+רעידת אדמה - הנחיות חזרה למבנים|Earthquake: instructions for returning to buildings|title
+שלילת סכנת חומרים מסוכנים|Hazardous materials danger ruled out|title
+התרעה מוקדמת|Preliminary guideline, check the app|title
+הודעה לציבור|Public announcement, check the app|title
+הודעה לציבור:|Public announcement, check the app|title
+'
+
+# One spelling for the lookup only: the official lists mix them. Never drop a word.
+normal_title() {
+    local t="$1" dash
+    for dash in ־ ‐ ‑ ‒ – — ―; do t=${t//$dash/-}; done
+    t=${t//$'\xc2\xa0'/ }; t=${t//$'\xe2\x80\x8e'/}; t=${t//$'\xe2\x80\x8f'/}
+    t=${t//מייד/מיד}; t=${t//טייס/טיס}; t=${t//צונאמי/צונמי}
+    t=${t// -/ - }; t=${t//- / - }
+    while [[ "$t" == *"  "* ]]; do t=${t//  / }; done
+    t=${t# }; _normal=${t% }
+}
+
+# Look up a normal title. Sets _text and _kind, or returns 1.
+alert_text() {
+    local rest
+    [[ -n "$1" && "$1" != *"|"* ]] || return 1
+    rest=${ALERT_TITLES#*$'\n'"$1|"}
+    [[ "$rest" != "$ALERT_TITLES" ]] || return 1
+    _text=${rest%%|*}; rest=${rest#*|}; _kind=${rest%%$'\n'*}
+}
+
+# Set _title_en for a title. An unknown title never disappears: it sends the
+# reader to the app. A half-known one counts as unknown.
+english_title() {
+    local threat act
+    _title_en=""
+    normal_title "$1"
+    [[ -n "$_normal" ]] || return 0
+    if alert_text "$_normal" && [[ "$_kind" != place ]]; then _title_en=$_text; return; fi
+    if is_move_near_title "$_normal"; then
+        _title_en="Threat alert: move near a protected space"
+        threat=${_normal%% - *}
+        if alert_text "${threat#"איום מ"}" && [[ "$_kind" == place ]]; then
+            _title_en="Threat from $_text: move near a protected space"
+        fi
         return
     fi
-    count=$(echo "$cities" | grep -c .)
-    if [[ "$count" -le 3 ]]; then
-        shown=$(printf '%s\n' "$cities" | awk 'NF {printf "%s%s", sep, $0; sep=" · "}')
-    else
-        shown="${count} cities · $(echo "$cities" | sed -n "$(( (now / 2) % count + 1 ))p")"
+    if [[ "$_normal" == *" - "* ]] && alert_text "${_normal%% - *}" && [[ "$_kind" == threat ]]; then
+        threat=$_text
+        if alert_text "${_normal#* - }" && [[ "$_kind" == do ]]; then
+            act=$(printf '%s' "${_text:0:1}" | tr '[:upper:]' '[:lower:]')
+            _title_en="$threat: $act${_text:1}"
+            return
+        fi
     fi
-    alert_segment="\n${background}${alert_icon} ${alert_test_prefix}${label}${shown:+ · $shown}${reset}"
+    _title_en="Home Front Command alert, check the app"
+}
+
+# Names to show for a list of cities, one per line. Args: $1=active or recent,
+# $2=cities. After a tab there can be the English filter that found the city. A
+# city with a letter that is not Latin is counted, never shown and never dropped.
+format_cities() {
+    printf '%s\n' "$2" | jq -Rrn --arg state "$1" --argjson now "$now" '
+        def latin: explode | all(.[]; (. >= 32 and . < 592) or (. >= 8208 and . <= 8231));
+        [inputs | select(. != "") | split("\t") |
+            if .[0] | latin then .[0] elif (.[1] // "") != "" and (.[1] | latin) then [.[1]] else null end] |
+        map(strings) as $own | ($own + ((map(arrays[0]) | unique) - $own)) as $named |
+        (map(nulls) | length) as $rest |
+        (if $state == "recent" then $named[:2] | join(" · ")
+         elif $named | length > 3 then "\($named | length) cities · \($named[($now / 2 | floor) % ($named | length)])"
+         else $named | join(" · ") end) as $list |
+        [($list | select(. != "")),
+         (select($rest > 0) | (if $list == "" then "" else "+" end) +
+            "\($rest) area\(if $rest == 1 then "" else "s" end), check the app")] | join(" · ")' 2>/dev/null
+}
+
+# Draw one warning. Args: $1=active or recent, $2=background, $3=label,
+# $4=names to show, $5=first seen. Reads: alert_icon, alert_test_prefix, now.
+draw_alert() {
+    local state="$1" background="$2" label="$3" shown="$4" first_seen="$5" text=$C_RED dot="🔴"
+    if [[ "$state" == recent ]]; then
+        [[ "$background" == "$C_YELLOW_BG" ]] && { text=$C_YELLOW; dot="🟡"; }
+        alert_segment="\n${text}${dot} Recent: ${alert_icon} ${label}${shown:+ · $shown} · $(( (now - first_seen) / 60 ))m ago${reset}"
+    else
+        alert_segment="\n${background}${alert_icon} ${alert_test_prefix}${label}${shown:+ · $shown}${reset}"
+    fi
 }
 
 # amq-squad layer id used in launch.json extension paths (see record.go).
@@ -1030,6 +1211,7 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
                 icon_label=$(_alert_icon_label "$winner_cat")
                 alert_icon=$(echo "$icon_label" | head -1)
                 alert_label=$(echo "$icon_label" | tail -1)
+                _shown=$(format_cities "$winner_state" "$winner_filtered")
 
                 _title_source="$alert_data"
                 [[ "$winner" == pre ]] && _title_source="$_pre_alert_json"
@@ -1047,19 +1229,20 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
                     1[04]:"התרעה מוקדמת") _advance=true ;;
                     14:*) alert_label=ALERT ;;
                 esac
+                english_title "$_title"
                 # Unknown types need the title even in compact mode. Otherwise
                 # keep the city list readable when the terminal is narrow.
                 _show_title=false
                 if [[ "$alert_label" == ALERT ]]; then
                     _show_title=true
                 elif [[ "$density" == regular || "$density" == heavy ]]; then
-                    _needed=$(( ${#alert_label} + ${#winner_filtered} + ${#_title} + 18 ))
+                    _needed=$(( ${#alert_label} + ${#_shown} + ${#_title_en} + 18 ))
                     if [[ ! "$COLUMNS" =~ ^[0-9]+$ ]] || (( _needed <= 10#$COLUMNS )); then
                         _show_title=true
                     fi
                 fi
-                if [[ "$_show_title" == true && -n "$_title" ]]; then
-                    alert_label+=" · $_title"
+                if [[ "$_show_title" == true && -n "$_title_en" ]]; then
+                    alert_label+=" · $_title_en"
                 fi
 
                 # Check if this is a mock/test alert
@@ -1069,12 +1252,12 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
                 fi
 
                 if [[ "$_move_near" == true ]]; then
-                    near_title+=("$_title"); near_cities+=("$winner_filtered"); near_state+=("$winner_state")
+                    near_title+=("$_title_en"); near_cities+=("$winner_filtered"); near_state+=("$winner_state")
                     near_first+=("$winner_first_seen"); near_prefix+=("$alert_test_prefix")
                 elif [[ "$winner_state" == active && "$_advance" == true ]]; then
-                    alert_segment="\n${C_YELLOW_BG}${alert_icon} ${alert_test_prefix}Pre-alert — be prepared${_title:+ · $_title}${reset}"
+                    alert_segment="\n${C_YELLOW_BG}${alert_icon} ${alert_test_prefix}Pre-alert — be prepared${_title_en:+ · $_title_en}${reset}"
                 else
-                    draw_alert "$winner_state" "$C_RED_BG" "$alert_label" "$winner_filtered" "$winner_first_seen"
+                    draw_alert "$winner_state" "$C_RED_BG" "$alert_label" "$_shown" "$winner_first_seen"
                     # A threat, or an instruction to be inside, replaces "move near" for
                     # its cities. A drill, a siren fault or an unknown title does not.
                     case "$winner_state:$winner_cat:$_title" in
@@ -1100,7 +1283,7 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
             [[ -z "$_listed" || -n "$_left" ]] || continue
             previous_segment="$alert_segment"
             alert_icon="⚠️"; alert_test_prefix="${near_prefix[i]}"
-            draw_alert "${near_state[i]}" "$C_YELLOW_BG" "${near_title[i]}" "$_left" "${near_first[i]}"
+            draw_alert "${near_state[i]}" "$C_YELLOW_BG" "${near_title[i]}" "$(format_cities "${near_state[i]}" "$_left")" "${near_first[i]}"
             if [[ -n "$previous_segment" ]]; then
                 alert_segment="${previous_segment} · ${alert_segment#\\n}"
             fi

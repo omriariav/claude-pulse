@@ -22,7 +22,7 @@ while IFS='|' read -r cat label sound; do
     handle_alert "fixture-$cat" "$cat" "Fixture title" '["Test City"]' "$(date +%s)"
     output=$(run_pulse)
     assert_contains "$output" "$label" "live $cat label"
-    assert_contains "$output" "Fixture title" "live $cat title"
+    assert_contains "$output" "$UNKNOWN_TITLE" "live $cat title"
     assert_equals "$requested" "$sound" "live $cat sound"
     assert_not_contains "$output" "🟢" "live $cat never green"
 done <<'CASES'
@@ -34,9 +34,9 @@ done <<'CASES'
 6|UAV|uav
 7|HAZARDOUS MATERIALS|none
 8|ALERT|none
-10|Fixture title|pre_alert
+10|ALERT|pre_alert
 13|INFILTRATION|infiltration
-14|Fixture title|pre_alert
+14|ALERT|pre_alert
 101|DRILL|none
 102|DRILL|none
 103|DRILL|none
@@ -60,7 +60,7 @@ assert_equals "$(test -f "$STATE_FILE" && echo written || echo absent)" absent "
 
 handle_alert enter 10 "היכנסו מייד למרחב המוגן" '["Test City"]' "$(date +%s)"
 assert_equals "$(jq -r '.cat' "$STATE_FILE")" 10 "entry instruction is a main alert"
-assert_contains "$(run_pulse)" "היכנסו מייד" "urgent title stays visible"
+assert_contains "$(run_pulse)" "ALERT · Enter the protected space now" "urgent title stays visible"
 assert_equals "$requested" pre_alert "urgent message keeps its sound"
 # Independent expectations for the entire official flash list, in fixture order.
 flash_cases=$(cat <<'FLASH'
@@ -121,7 +121,7 @@ while IFS='|' read -r expected title; do
         *$'\033[43;30m'*) colour=yellow ;;
     esac
     assert_equals "$colour" "$expected" "flash colour for $title"
-    assert_contains "$output" "$title" "flash title shown verbatim"
+    assert_contains "$output" "$(en_title "$title")" "flash title shown in English"
     assert_equals "$requested" pre_alert "flash keeps its sound"
 done <<< "$flash_cases
 red|Unknown flash
@@ -178,6 +178,7 @@ done <<< "$update_cases"
 # "Move near a protected space" is yellow, for the listed cities only. Nothing
 # else may turn yellow, and a threat for the same city always wins.
 near="איום מלבנון - התקרבו למרחב מוגן"
+near_en="Threat from Lebanon: move near a protected space"
 yarkon="Tel Aviv - Across the Yarkon"
 red_on=$'\033[41;97m'; yellow_on=$'\033[43;30m'
 unset RED_ALERT_MODE
@@ -189,11 +190,11 @@ for density in minimal regular heavy taboola; do
     rm -f "$STATE_FILE"
     handle_alert near 10 "$near" "[\"$yarkon\",\"Haifa\"]" "$now"
     output=$(run_pulse "" "$density")
-    assert_contains "$output" "${yellow_on}⚠️ $near · $yarkon"$'\033' "$density move near is yellow with its city"
+    assert_contains "$output" "${yellow_on}⚠️ $near_en · $yarkon"$'\033' "$density move near is yellow with its city"
     assert_not_contains "$output" "$red_on" "$density move near is not red"
     assert_not_contains "$output" "Pre-alert" "$density move near is not an advance notice"
     assert_not_contains "$output" "🟢" "$density move near is not green"
-    assert_not_contains "$(RED_ALERT_CITIES=Eilat run_pulse "" "$density")" "$near" "$density move near is hidden elsewhere"
+    assert_not_contains "$(RED_ALERT_CITIES=Eilat run_pulse "" "$density")" "$near_en" "$density move near is hidden elsewhere"
     for order in missile-first near-first; do
         rm -f "$STATE_FILE"
         requests=""
@@ -208,7 +209,7 @@ for density in minimal regular heavy taboola; do
         jq --argjson past "$((now-1))" '(.. | objects | select(.cat == "1")).display_until_unix = $past' "$STATE_FILE" > "$STATE_FILE.new"
         mv "$STATE_FILE.new" "$STATE_FILE"
         output=$(run_pulse "" "$density")
-        assert_contains "$output" "${yellow_on}⚠️ $near · $yarkon" "$density $order: yellow returns after red"
+        assert_contains "$output" "${yellow_on}⚠️ $near_en · $yarkon" "$density $order: yellow returns after red"
         assert_not_contains "$output" "$red_on" "$density $order: red has run out"
     done
 done
@@ -219,7 +220,7 @@ for order in missile-first near-first; do
     [[ "$order" == near-first ]] && handle_alert near 10 "$near" "[\"$yarkon\",\"Haifa\"]" "$now"
     handle_alert missile 1 "" "[\"$yarkon\"]" "$now"
     [[ "$order" == missile-first ]] && handle_alert near 10 "$near" "[\"$yarkon\",\"Haifa\"]" "$now"
-    assert_contains "$(run_pulse)" "${red_on}🚀 MISSILES · $yarkon"$'\033[0m · '"${yellow_on}⚠️ $near · Haifa"$'\033' "$order: each city once, red first"
+    assert_contains "$(run_pulse)" "${red_on}🚀 MISSILES · $yarkon"$'\033[0m · '"${yellow_on}⚠️ $near_en · Haifa"$'\033' "$order: each city once, red first"
 done
 # What replaces the yellow line for the same city, and what stands beside it.
 while IFS='|' read -r cat title want; do
@@ -251,7 +252,7 @@ while IFS='|' read -r colour cat title; do
     output=$(run_pulse)
     got=red
     [[ "$output" == *"$yellow_on"* ]] && got=yellow
-    assert_contains "$output" "$title" "title shown: $title"
+    assert_not_contains "$output" "Pre-alert" "not an advance notice: $title"
     assert_equals "$got" "$colour" "$colour: cat $cat $title"
 done <<'EXACT'
 yellow|10|איום מאיראן - התקרבו למרחב המוגן
@@ -280,9 +281,9 @@ for density in minimal regular heavy taboola; do
         "{\"cat\":\"1\",\"cities\":[\"Haifa\"],\"first_seen_unix\":$((now-200)),\"display_until_unix\":$((now-1)),\"pre_alert\":{\"cat\":\"14\",$active}}"; do
         printf '%s' "$state" > "$STATE_FILE"
         output=$(run_pulse "" "$density")
-        assert_contains "$output" "${yellow_on}⚠️ $near · Haifa"$'\033' "$density stored move near is yellow"
+        assert_contains "$output" "${yellow_on}⚠️ $near_en · Haifa"$'\033' "$density stored move near is yellow"
         assert_not_contains "$output" "$red_on" "$density stored move near is not red"
-        assert_not_contains "$(RED_ALERT_CITIES=Eilat run_pulse "" "$density")" "$near" "$density stored move near keeps the city filter"
+        assert_not_contains "$(RED_ALERT_CITIES=Eilat run_pulse "" "$density")" "$near_en" "$density stored move near keeps the city filter"
     done
     printf '%s' "{\"cat\":\"1\",\"cities\":[\"Haifa\"],\"display_until_unix\":$((now+120)),\"pre_alert\":{\"cat\":\"14\",$active}}" > "$STATE_FILE"
     output=$(run_pulse "" "$density")
@@ -291,7 +292,7 @@ for density in minimal regular heavy taboola; do
     for cat in 10 14; do
         printf '%s' "{\"cat\":\"$cat\",$seen,\"display_until_unix\":$((now-1))}" > "$STATE_FILE"
         output=$(run_pulse "" "$density")
-        assert_contains "$output" "🟡 Recent: ⚠️ $near · Haifa · 1m ago" "$density recent move near is yellow"
+        assert_contains "$output" "🟡 Recent: ⚠️ $near_en · Haifa · 1m ago" "$density recent move near is yellow"
         assert_not_contains "$output" "🔴" "$density recent move near is not red"
     done
 done
@@ -312,13 +313,13 @@ for density in minimal regular heavy taboola; do
         "{\"cat\":\"1\",\"last_seen_unix\":0,\"pre_alert\":{\"cat\":\"14\",\"title\":\"$title\",$active}}"; do
         printf '%s' "$state" > "$STATE_FILE"
         output=$(run_pulse "" "$density")
-        assert_contains "$output" $'\033[41;97m'"⚠️ ALERT · $title" "$density stored instruction is red"
+        assert_contains "$output" $'\033[41;97m'"⚠️ ALERT · $(en_title "$title")" "$density stored instruction is red"
         assert_not_contains "$output" $'\033[43;30m' "$density stored instruction is not yellow"
     done
     printf '%s' "{\"cat\":\"1\",\"last_seen_unix\":0,\"pre_alert\":{\"cat\":\"14\",\"title\":\"התרעה מוקדמת\",$active}}" > "$STATE_FILE"
     assert_contains "$(run_pulse "" "$density")" $'\033[43;30m'"⚠️ Pre-alert" "$density nested advance notice stays yellow"
     printf '%s' "{\"cat\":\"14\",\"title\":\"$title\",$seen,\"display_until_unix\":$((now-1))}" > "$STATE_FILE"
-    assert_contains "$(run_pulse "" "$density")" "Recent: ⚠️ ALERT · $title" "$density recent instruction keeps its title"
+    assert_contains "$(run_pulse "" "$density")" "Recent: ⚠️ ALERT · $(en_title "$title")" "$density recent instruction keeps its title"
 done
 printf '%s' "{\"cat\":\"14\",\"title\":\"התרעה מוקדמת\",$seen,\"display_until_unix\":$((now-1))}" > "$STATE_FILE"
 assert_contains "$(run_pulse)" "Recent: ⚠️ PRE-ALERT" "recent advance notice keeps its label"
@@ -337,7 +338,7 @@ assert_equals "$(jq -r '.live_cat' "$STATE_FILE")" 13 "original matrix ID preser
 output=$(run_pulse)
 assert_contains "$output" "INFILTRATION" "infiltration visible"
 assert_contains "$output" "MISSILES" "overlapping missile still visible"
-assert_contains "$output" "חדירת מחבלים" "October warning title"
+assert_contains "$output" "Terrorist infiltration: enter the protected space now" "October warning title"
 unset RED_ALERT_MODE
 export RED_ALERT_CITIES=Haifa
 output=$(run_pulse)
@@ -348,7 +349,7 @@ export RED_ALERT_CITIES="Tel Aviv"
 assert_contains "$(run_pulse)" "INFILTRATION" "infiltration survives a new missile poll"
 handle_alert unknown 999 "Unknown warning" '[]' "$(date +%s)"
 output=$(run_pulse)
-assert_contains "$output" "Unknown warning" "unknown without cities stays visible"
+assert_contains "$output" "ALERT · $UNKNOWN_TITLE" "unknown without cities stays visible"
 assert_not_contains "$output" "🟢" "unknown without cities never green"
 
 # A third wave must find the first one even after it moved to concurrent.
@@ -396,7 +397,7 @@ for order in missile-first flash-first; do
         handle_alert m1 1 missiles '["Tel Aviv"]' "$now"
     fi
     check_city "Tel Aviv" MISSILES
-    check_city "Kiryat Shmona" "$flash"
+    check_city "Kiryat Shmona" "Enter the protected space now"
 done
 rm -f "$STATE_FILE"
 handle_alert m1 1 missiles '["Tel Aviv"]' "$now"
@@ -444,6 +445,7 @@ for filter in Metula מטולה "מקום חדש"; do
         handle_alert new 1 "Missile warning" "$cities" "$(date +%s)"
         handle_alert new 1 "Missile warning" "$cities" "$(date +%s)"
         shown="${filter/מטולה/Metula}"
+        shown="${shown/מקום חדש/1 area, check the app}"
         for density in minimal regular heavy taboola; do
             assert_contains "$(run_pulse "" "$density")" "· $shown"$'\033' "$density banner for $filter in $cities"
         done
@@ -460,7 +462,7 @@ assert_equals "$(jq -c '[.cities,.cities_en] | transpose | map(join("=")) | sort
 for pair in אילת:Eilat עכו:Acre מטולה:Metula; do
     assert_contains "$(RED_ALERT_CITIES="${pair%%:*}" run_pulse)" "· ${pair#*:}"$'\033' "filter ${pair%%:*} shows its own city"
 done
-# Without a usable districts file the alert is shown in Hebrew.
+# Without a usable districts file the alert is shown, and the city is counted.
 for content in "" "{broken" "[]" "null" '{"error":"x"}' missing; do
     printf '%s' "$content" > "$DISTRICTS_FILE"
     [[ "$content" == missing ]] && rm "$DISTRICTS_FILE"
@@ -468,7 +470,7 @@ for content in "" "{broken" "[]" "null" '{"error":"x"}' missing; do
     requested=none
     export RED_ALERT_CITIES=מטולה
     handle_alert new 1 "Missile warning" '["מטולה","מקום חדש"]' "$(date +%s)"
-    assert_contains "$(run_pulse)" "· מטולה"$'\033' "Hebrew banner with districts file: ${content:-empty}"
+    assert_contains "$(run_pulse)" "MISSILES · $UNKNOWN_TITLE · 1 area, check the app"$'\033' "banner with districts file: ${content:-empty}"
     assert_equals "$requested" missile "sound with districts file: ${content:-empty}"
 done
 

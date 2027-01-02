@@ -5,6 +5,7 @@
 **Released:** January 2, 2027
 
 - **“Move near a protected space” is now yellow.** v3.8.0 showed it in red, like “enter now”. Yellow still means act now: go close to a protected space. Red means a threat, or an instruction to enter or stay inside. Only this exact instruction changed colour. A red warning for the same city replaces it. The sound is the same as before.
+- **The status line is now English only.** Alert titles and some city names appeared in Hebrew. Each official title now has a fixed English text, for example “Rocket and missile fire: enter the protected space”. A title we do not know stays red and says “Home Front Command alert, check the app”. A city without an English name is counted: “1 area, check the app”. The original Hebrew is in the official app and in the daemon log. City filters work as before, in both languages.
 
 ## v3.8.0 - Restore Red Alert polling and correct warning types
 
