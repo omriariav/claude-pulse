@@ -904,11 +904,11 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
 
             # Extract all main alert fields in one jq call
             IFS=$'\x1f' read -r main_cat main_last_seen main_cleared main_first_seen \
-                main_display_until main_alert_id _pre_alert_json < <(
+                main_display_until main_alert_id main_advisory _pre_alert_json < <(
                 echo "$alert_data" | jq -j '[
                     .cat // "", .last_seen_unix // 0, .cleared_unix // 0,
                     .first_seen_unix // 0, .display_until_unix // 0,
-                    .alert_id // "", (.pre_alert // null | tostring)
+                    .alert_id // "", (.advisory // false | tostring), (.pre_alert // null | tostring)
                 ] | join("\u001f")' 2>/dev/null
             )
 
@@ -1000,21 +1000,26 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
                 fi
 
                 if [[ "$winner_state" == "active" ]]; then
-                    if [[ "$winner_cat" == "14" ]]; then
+                    if [[ "$winner_cat" == "14" && ( "$_title" == "בדקות הקרובות צפויות להתקבל התרעות"* || "$_title" == "התרעה מוקדמת" ) ]]; then
                         alert_segment="\n${C_YELLOW_BG}${alert_icon} ${alert_test_prefix}Pre-alert — be prepared${_title:+ · $_title}${reset}"
                     else
+                        _banner_color="$C_RED_BG"
+                        if [[ "$winner_cat" == 14 || ( "$winner_cat" == 10 && "$main_advisory" == true ) ]]; then
+                            _banner_color="$C_YELLOW_BG"
+                            alert_label="${_title:-ALERT}"
+                        fi
                         city_count=$(echo "$winner_filtered" | grep -c .)
                         if [[ "$city_count" -le 3 ]]; then
                             city_display=$(printf '%s\n' "$winner_filtered" | awk 'NF {printf "%s%s", sep, $0; sep=" · "}')
                             if [[ -n "$city_display" ]]; then
-                                alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label} · ${city_display}${reset}"
+                                alert_segment="\n${_banner_color}${alert_icon} ${alert_test_prefix}${alert_label} · ${city_display}${reset}"
                             else
-                                alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label}${reset}"
+                                alert_segment="\n${_banner_color}${alert_icon} ${alert_test_prefix}${alert_label}${reset}"
                             fi
                         else
                             cycle_index=$(( (now / 2) % city_count ))
                             cycling_city=$(echo "$winner_filtered" | sed -n "$((cycle_index + 1))p")
-                            alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label} · ${city_count} cities · ${cycling_city}${reset}"
+                            alert_segment="\n${_banner_color}${alert_icon} ${alert_test_prefix}${alert_label} · ${city_count} cities · ${cycling_city}${reset}"
                         fi
                     fi
                 elif [[ "$winner_state" == "recent" ]]; then

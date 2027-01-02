@@ -123,13 +123,15 @@ try {
     $labels = @{
         '1' = 'MISSILES'; '2' = 'ALERT'; '3' = 'EARTHQUAKE'; '4' = 'RADIOLOGICAL'
         '5' = 'TSUNAMI'; '6' = 'UAV'; '7' = 'HAZARDOUS MATERIALS'; '8' = 'ALERT'
-        '10' = 'ALERT'; '14' = 'PRE-ALERT'; '999' = 'ALERT'
+        '10' = 'ALERT'; '14' = 'ALERT'; '999' = 'ALERT'
     }
     foreach ($drill in (101..107) + @(110,113)) { $labels["$drill"] = 'DRILL' }
     foreach ($cat in $labels.Keys) {
-        Test-StatusLine 'heavy' "alert-$cat" @($labels[$cat], 'Original title') @('ALL CLEAR')
+        $absent = @('ALL CLEAR')
+        if ($cat -eq '14') { $absent += 'PRE-ALERT' }
+        Test-StatusLine 'heavy' "alert-$cat" @($labels[$cat], 'Original title') $absent
     }
-    Test-StatusLine 'heavy' 'alert-nested' @('Fixture notice','PRE-ALERT') @('MISSILES','daemon ON')
+    Test-StatusLine 'heavy' 'alert-nested' @('Fixture notice') @('MISSILES','daemon ON','PRE-ALERT')
     Test-StatusLine 'heavy' 'alert-startup' @('Transcript not found','INFILTRATION') @('ALL CLEAR')
     Test-StatusLine 'heavy' 'alert-infiltration' @('INFILTRATION','MISSILES','Second') @('ALL CLEAR')
     $five = '5h:82% (1h20m)'

@@ -102,7 +102,7 @@ is_resolution_title() {
 # 14 is our legacy pre-alert state. Never persist a live 13 verbatim in cat:
 # older clients would render it as a green all-clear instead of a red warning.
 handle_alert() {
-    local id="$1" cat="$2" title="$3" cities="$4" seen="$5" cities_en sound="" unknown=false
+    local id="$1" cat="$2" title="$3" cities="$4" seen="$5" cities_en sound="" unknown=false advisory=false
     case "$cat" in
         10|14)
             if is_resolution_title "$title"; then
@@ -110,11 +110,17 @@ handle_alert() {
                 return
             fi
             sound=pre_alert
-            if [[ "$title" =~ (היכנסו|הכנסו|להיכנס|להכנס|אין\ לצאת|הישארו|השארו) ]]; then
-                cat=10
-            else
-                cat=14
-            fi
+            # Reserve pre-alert wording for announcements of alerts to come.
+            # Other flashes carry their own instructions, even in compact mode.
+            case "$title" in
+                "בדקות הקרובות צפויות להתקבל התרעות"*|"התרעה מוקדמת") cat=14 ;;
+                *)
+                    cat=10
+                    if [[ ! "$title" =~ (היכנסו|הכנסו|להיכנס|להכנס|אין\ לצאת|הישארו|השארו) ]]; then
+                        advisory=true
+                    fi
+                    ;;
+            esac
             ;;
         13) cat=infiltration; sound=infiltration ;;
         1) sound=missile ;;
@@ -134,7 +140,7 @@ handle_alert() {
         log "ALERT cat=$2 title=$title id=$id cities=$cities"
     fi
     cities_en=$(translate_cities "$cities")
-    write_state "$(build_state "$id" "$cat" "$title" "$cities" "$cities_en" "$seen" 0)"
+    write_state "$(build_state "$id" "$cat" "$title" "$cities" "$cities_en" "$seen" 0 "$advisory")"
     if [[ -n "$sound" ]] && cities_match_filter "$cities" "$cities_en"; then
         case "$sound" in
             pre_alert) play_sound pre_alert "$SOUND_DIR/early.m4a" "$id" ;;
@@ -155,7 +161,7 @@ build_state() {
     [[ -n "$previous" ]] || previous='{}'
     jq --arg id "$id" --arg cat "$cat" --arg title "$title" \
         --argjson cities "$cities" --argjson cities_en "$cities_en" \
-        --argjson seen "$last_seen" --argjson cleared "$cleared" '
+        --argjson seen "$last_seen" --argjson cleared "$cleared" --argjson advisory "${8:-false}" '
         def active:
             (del(.concurrent, .pre_alert), .pre_alert, .concurrent[]?)
             | select(.cat and .cat != "" and .display_until_unix >= $seen)
@@ -163,7 +169,8 @@ build_state() {
         # A warning without a city list must stay visible outside a later
         # local wave. A shared or missing alert ID never joins two categories.
         def same_wave:
-            .cat == $cat and ((.cities | length == 0) == ($cities | length == 0));
+            .cat == $cat and ($cat != "10" or .title == $title)
+            and ((.cities | length == 0) == ($cities | length == 0));
         def updated($prior):
             ([$seen, ($prior.first_seen_unix | select(. > 0))] | min) as $first |
             {alert_id:$id, cat:$cat, title:$title, last_seen_unix:$seen,
@@ -171,6 +178,7 @@ build_state() {
              cities:(if $prior then ($cities + $prior.cities | unique) else $cities end),
              cities_en:(if $prior then ($cities_en + $prior.cities_en | unique) else $cities_en end),
              display_until_unix:([($seen + 60), ($first + 180), ($prior.display_until_unix // 0)] | max)}
+            | if $advisory then .advisory = true else . end
             | if $cat == "infiltration" then .live_cat = "13" else . end;
         if $cleared != 0 or $cat == "" then
             updated(null) | .display_until_unix = 0 | .pre_alert = null

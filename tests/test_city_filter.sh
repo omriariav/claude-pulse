@@ -51,7 +51,7 @@ assert_not_contains "$output" "Tel Aviv" "No match: unrelated filter hides citie
 export RED_ALERT_CITIES="Tel Aviv"
 unset RED_ALERT_MODE
 cat > "$RED_ALERT_STATE_FILE" <<EOF
-{"alert_id":"uav1","cat":"6","title":"t","cities":["מטולה"],"cities_en":["Metula"],"last_seen_unix":$now,"cleared_unix":0,"first_seen_unix":$now,"display_until_unix":$((now+120)),"pre_alert":{"alert_id":"p1","cat":"14","title":"pre","cities":["תל אביב - עבר הירקון"],"cities_en":["Tel Aviv - Across the Yarkon"],"last_seen_unix":$now,"first_seen_unix":$now,"display_until_unix":$((now+120))}}
+{"alert_id":"uav1","cat":"6","title":"t","cities":["מטולה"],"cities_en":["Metula"],"last_seen_unix":$now,"cleared_unix":0,"first_seen_unix":$now,"display_until_unix":$((now+120)),"pre_alert":{"alert_id":"p1","cat":"14","title":"התרעה מוקדמת","cities":["תל אביב - עבר הירקון"],"cities_en":["Tel Aviv - Across the Yarkon"],"last_seen_unix":$now,"first_seen_unix":$now,"display_until_unix":$((now+120))}}
 EOF
 output=$(run_pulse)
 assert_contains "$output" "Pre-alert" "Pre-alert fallback Hebrew: shows pre-alert when main filtered out (#16)"

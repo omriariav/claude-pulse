@@ -58,7 +58,7 @@ assert_contains "$output" "MISSILES" "display_until active shows MISSILES"
 # test_priority: expired missile + active pre_alert → shows pre-alert, not recent missile
 export RED_ALERT_MODE="all"
 cat > "$RED_ALERT_STATE_FILE" <<EOF
-{"alert_id":"m1","cat":"1","title":"missiles","cities":["תל אביב"],"cities_en":["Tel Aviv"],"last_seen_unix":$((now-200)),"cleared_unix":0,"first_seen_unix":$((now-200)),"display_until_unix":$((now-100)),"pre_alert":{"alert_id":"p1","cat":"14","title":"pre","cities":["תל אביב"],"cities_en":["Tel Aviv"],"last_seen_unix":$((now-60)),"first_seen_unix":$((now-60)),"display_until_unix":$((now+120))}}
+{"alert_id":"m1","cat":"1","title":"missiles","cities":["תל אביב"],"cities_en":["Tel Aviv"],"last_seen_unix":$((now-200)),"cleared_unix":0,"first_seen_unix":$((now-200)),"display_until_unix":$((now-100)),"pre_alert":{"alert_id":"p1","cat":"14","title":"התרעה מוקדמת","cities":["תל אביב"],"cities_en":["Tel Aviv"],"last_seen_unix":$((now-60)),"first_seen_unix":$((now-60)),"display_until_unix":$((now+120))}}
 EOF
 output=$(run_pulse)
 assert_contains "$output" "Pre-alert" "priority: active pre-alert beats recent missile"
@@ -68,7 +68,7 @@ assert_not_contains "$output" "Recent" "priority: recent missile hidden by activ
 export RED_ALERT_CITIES="Tel Aviv"
 unset RED_ALERT_MODE
 cat > "$RED_ALERT_STATE_FILE" <<EOF
-{"alert_id":"uav1","cat":"6","title":"t","cities":["מטולה"],"cities_en":["Metula"],"last_seen_unix":$now,"cleared_unix":0,"first_seen_unix":$now,"display_until_unix":$((now+120)),"pre_alert":{"alert_id":"p1","cat":"14","title":"pre","cities":["תל אביב - עבר הירקון"],"cities_en":["Tel Aviv - Across the Yarkon"],"last_seen_unix":$now,"first_seen_unix":$now,"display_until_unix":$((now+120))}}
+{"alert_id":"uav1","cat":"6","title":"t","cities":["מטולה"],"cities_en":["Metula"],"last_seen_unix":$now,"cleared_unix":0,"first_seen_unix":$now,"display_until_unix":$((now+120)),"pre_alert":{"alert_id":"p1","cat":"14","title":"התרעה מוקדמת","cities":["תל אביב - עבר הירקון"],"cities_en":["Tel Aviv - Across the Yarkon"],"last_seen_unix":$now,"first_seen_unix":$now,"display_until_unix":$((now+120))}}
 EOF
 output=$(run_pulse)
 assert_contains "$output" "Pre-alert" "pre_alert fallback: shows pre-alert when main has no city match"
@@ -150,7 +150,7 @@ export RED_ALERT_CITIES="Tel Aviv"
 unset RED_ALERT_MODE
 now=$(date +%s)
 cat > "$RED_ALERT_STATE_FILE" <<EOF
-{"alert_id":"m1","cat":"1","title":"missiles","cities":["תל אביב"],"cities_en":["Tel Aviv"],"last_seen_unix":$now,"cleared_unix":0,"first_seen_unix":$now,"display_until_unix":$((now+120)),"pre_alert":{"alert_id":"p1","cat":"14","title":"pre","cities":["תל אביב"],"cities_en":["Tel Aviv"],"last_seen_unix":$now,"first_seen_unix":$now,"display_until_unix":$((now+120))}}
+{"alert_id":"m1","cat":"1","title":"missiles","cities":["תל אביב"],"cities_en":["Tel Aviv"],"last_seen_unix":$now,"cleared_unix":0,"first_seen_unix":$now,"display_until_unix":$((now+120)),"pre_alert":{"alert_id":"p1","cat":"14","title":"התרעה מוקדמת","cities":["תל אביב"],"cities_en":["Tel Aviv"],"last_seen_unix":$now,"first_seen_unix":$now,"display_until_unix":$((now+120))}}
 EOF
 output=$(run_pulse)
 assert_contains "$output" "MISSILES" "priority matrix: active missile beats active pre-alert"
@@ -160,7 +160,7 @@ assert_not_contains "$output" "Pre-alert" "priority matrix: pre-alert hidden by 
 export RED_ALERT_CITIES="Tel Aviv"
 unset RED_ALERT_MODE
 cat > "$RED_ALERT_STATE_FILE" <<EOF
-{"alert_id":"m2","cat":"1","title":"missiles","cities":["מטולה"],"cities_en":["Metula"],"last_seen_unix":$now,"cleared_unix":0,"first_seen_unix":$now,"display_until_unix":$((now+120)),"pre_alert":{"alert_id":"p2","cat":"14","title":"pre","cities":["תל אביב"],"cities_en":["Tel Aviv"],"last_seen_unix":$now,"first_seen_unix":$now,"display_until_unix":$((now+120))}}
+{"alert_id":"m2","cat":"1","title":"missiles","cities":["מטולה"],"cities_en":["Metula"],"last_seen_unix":$now,"cleared_unix":0,"first_seen_unix":$now,"display_until_unix":$((now+120)),"pre_alert":{"alert_id":"p2","cat":"14","title":"התרעה מוקדמת","cities":["תל אביב"],"cities_en":["Tel Aviv"],"last_seen_unix":$now,"first_seen_unix":$now,"display_until_unix":$((now+120))}}
 EOF
 output=$(run_pulse)
 assert_contains "$output" "Pre-alert" "priority matrix: pre-alert shown when main no city match"

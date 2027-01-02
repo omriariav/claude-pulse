@@ -34,9 +34,9 @@ done <<'CASES'
 6|UAV|uav
 7|HAZARDOUS MATERIALS|none
 8|ALERT|none
-10|Pre-alert|pre_alert
+10|Fixture title|pre_alert
 13|INFILTRATION|infiltration
-14|Pre-alert|pre_alert
+14|Fixture title|pre_alert
 101|DRILL|none
 102|DRILL|none
 103|DRILL|none
@@ -59,8 +59,23 @@ assert_contains "$(cat "$LOG_FILE")" "RESOLUTION cat=10 title=האירוע הס�
 assert_equals "$(test -f "$STATE_FILE" && echo written || echo absent)" absent "no stand-down banner"
 
 handle_alert enter 10 "היכנסו מייד למרחב המוגן" '["Test City"]' "$(date +%s)"
+assert_equals "$(jq -r '.cat' "$STATE_FILE")" 10 "entry instruction is a main alert"
 assert_contains "$(run_pulse)" "היכנסו מייד" "urgent title stays visible"
 assert_equals "$requested" pre_alert "urgent message keeps its sound"
+for title in "יש להמשיך לשהות במרחב המוגן" "אירוע רדיולוגי - הסתגרו במבנה"; do
+    rm -f "$STATE_FILE"
+    handle_alert notice 10 "$title" '["Test City"]' "$(date +%s)"
+    output=$(run_pulse)
+    assert_contains "$output" "$title" "instruction in force shown verbatim"
+    assert_not_contains "$output" "be prepared" "instruction is not a future warning"
+    assert_equals "$requested" pre_alert "instruction keeps its sound"
+    assert_equals "$(jq -r '.advisory' "$STATE_FILE")" true "instruction keeps advisory colour"
+done
+rm -f "$STATE_FILE"
+handle_alert future 10 "בדקות הקרובות צפויות להתקבל התרעות באזורך" '["Test City"]' "$(date +%s)"
+assert_equals "$(jq -r '.cat' "$STATE_FILE")" 14 "future warning stored as pre-alert"
+assert_equals "$requested" pre_alert "future warning keeps its sound"
+assert_contains "$(run_pulse)" "Pre-alert" "future warning uses pre-alert label"
 rm -f "$STATE_FILE"
 handle_alert missile 1 "Missile warning" '["Haifa"]' "$(date +%s)"
 requested=none
