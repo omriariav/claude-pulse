@@ -64,7 +64,7 @@ assert_contains "$(run_pulse)" "היכנסו מייד" "urgent title stays visib
 assert_equals "$requested" pre_alert "urgent message keeps its sound"
 # Independent expectations for the entire official flash list, in fixture order.
 flash_cases=$(cat <<'FLASH'
-red|איום מלבנון - התקרבו למרחב מוגן
+yellow|איום מלבנון - התקרבו למרחב מוגן
 red|אירוע במרחב המרכז למחקר גרעיני - היכנסו למבנה
 red|אירוע במרחב הקרייה למחקר גרעיני  - היכנסו למבנה
 red|אירוע חדירת מחבלים
@@ -86,8 +86,8 @@ red|המשיכו לשהות בסמיכות למרחב המוגן
 red|המשך שהייה במרחב המוגן
 red|המשך שהייה בסמוך למרחב המוגן
 red|הנחיות בעקבות רעידת האדמה
-red|התקרבו למרחב המוגן
-red|התקרבו למרחב מוגן
+yellow|התקרבו למרחב המוגן
+yellow|התקרבו למרחב מוגן
 red|חדירת מחבלים - אין לצאת מהמרחב המוגן
 red|יציאה ממרחב מוגן ושהייה בסמוך
 red|יש להישמע להנחיות פיקוד העורף
@@ -126,6 +126,179 @@ while IFS='|' read -r expected title; do
 done <<< "$flash_cases
 red|Unknown flash
 red|בדקות הקרובות צפויות להתקבל התרעות — extra instructions"
+# The same for the endings: none of them starts a warning.
+update_cases=$(cat <<'UPDATE'
+none|אירוע במרכז למחקר גרעיני - אין הנחיות לציבור
+none|אירוע במרכז למחקר גרעיני בשורק  – ניתן לצאת ממבנים
+none|אירוע בקריה למחקר גרעיני - אין הנחיות לציבור
+none|אירוע בקריה למחקר גרעיני - ניתן לחזור לבתים
+none|אירוע בקריה למחקר גרעיני בנגב  – ניתן לצאת ממבנים
+none|אירוע חדירת מחבלים הסתיים
+none|אירוע חומרים מסוכנים - הסכנה באזורכם חלפה
+none|אירוע כלי טיס עוין הסתיים
+none|בעקבות רעידת האדמה - הנחיות לחזרה למבנים
+none|האירוע הסתיים
+none|הוסר החשש לחדירת מחבלים
+none|הסרת אזהרת צונמי
+none|הסתיים אירוע חדירת מחבלים - ניתן לצאת מהבתים
+none|הצופרים חזרו לפעול
+none|התרעה על צונמי  - ניתן לחזור לשגרה
+none|התרעה על רעידת אדמה - ניתן לחזור לשגרה
+none|התרעת שווא על רעידת אדמה
+none|חדירת כלי טיס עוין - האירוע הסתיים
+none|חדירת מחבלים -  החשש הוסר
+none|חומרים מסוכנים - האירוע הסתיים
+none|ירי רקטות וטילים -  האירוע הסתיים
+none|מערך הצופרים חזר לפעול
+none|ניתן לצאת מהמרחב המוגן
+none|ניתן לצאת מהמרחב המוגן אך יש להישאר בקרבתו
+none|סיום אירוע במרכז למחקר גרעיני בשורק
+none|סיום אירוע בקרייה למחקר גרעיני בנגב
+none|סיום אירוע חומרים מסוכנים
+none|סיום אירוע סכנת פיצוץ והדף
+none|סיום שהייה במרחב המוגן
+none|סיום שהייה בסמוך למרחב המוגן
+none|סיום שהייה בסמיכות למרחב המוגן
+none|סכנת פיצוץ והדף חזק - ניתן לצאת מהמרחב המוגן
+none|רעידת אדמה - הנחיות חזרה למבנים
+none|שלילת סכנת חומרים מסוכנים
+UPDATE
+)
+assert_equals "$(printf '%s\n' "$update_cases" | cut -d'|' -f2-)" \
+    "$(jq -r '(.update[] as $t | select(.flash | index($t) | not) | $t)' "$SCRIPT_DIR/tests/cat10-titles.json")" "colour table covers every ending"
+while IFS='|' read -r expected title; do
+    rm -f "$STATE_FILE"
+    handle_alert ending 10 "$title" '["Test City"]' "$(date +%s)"
+    output=$(run_pulse)
+    colour=none
+    [[ "$output" == *$'\033[41;97m'* || "$output" == *$'\033[43;30m'* ]] && colour=shown
+    assert_equals "$colour" "$expected" "ending starts no warning: $title"
+done <<< "$update_cases"
+
+# "Move near a protected space" is yellow, for the listed cities only. Nothing
+# else may turn yellow, and a threat for the same city always wins.
+near="איום מלבנון - התקרבו למרחב מוגן"
+yarkon="Tel Aviv - Across the Yarkon"
+red_on=$'\033[41;97m'; yellow_on=$'\033[43;30m'
+unset RED_ALERT_MODE
+export RED_ALERT_CITIES="Tel Aviv"
+requests=""
+play_sound() { requested="$1"; requests+="$1 "; }
+now=$(date +%s)
+for density in minimal regular heavy taboola; do
+    rm -f "$STATE_FILE"
+    handle_alert near 10 "$near" "[\"$yarkon\",\"Haifa\"]" "$now"
+    output=$(run_pulse "" "$density")
+    assert_contains "$output" "${yellow_on}⚠️ $near · $yarkon"$'\033' "$density move near is yellow with its city"
+    assert_not_contains "$output" "$red_on" "$density move near is not red"
+    assert_not_contains "$output" "Pre-alert" "$density move near is not an advance notice"
+    assert_not_contains "$output" "🟢" "$density move near is not green"
+    assert_not_contains "$(RED_ALERT_CITIES=Eilat run_pulse "" "$density")" "$near" "$density move near is hidden elsewhere"
+    for order in missile-first near-first; do
+        rm -f "$STATE_FILE"
+        requests=""
+        [[ "$order" == near-first ]] && handle_alert near 10 "$near" "[\"$yarkon\"]" "$now"
+        handle_alert missile 1 "Missile warning" "[\"$yarkon\"]" "$now"
+        [[ "$order" == missile-first ]] && handle_alert near 10 "$near" "[\"$yarkon\"]" "$now"
+        output=$(run_pulse "" "$density")
+        assert_contains "$output" "${red_on}🚀 MISSILES" "$density $order: same city is red"
+        assert_not_contains "$output" "$yellow_on" "$density $order: red replaces yellow"
+        assert_contains "$requests" "missile" "$density $order: missile sound requested"
+        # The red one runs out first.
+        jq --argjson past "$((now-1))" '(.. | objects | select(.cat == "1")).display_until_unix = $past' "$STATE_FILE" > "$STATE_FILE.new"
+        mv "$STATE_FILE.new" "$STATE_FILE"
+        output=$(run_pulse "" "$density")
+        assert_contains "$output" "${yellow_on}⚠️ $near · $yarkon" "$density $order: yellow returns after red"
+        assert_not_contains "$output" "$red_on" "$density $order: red has run out"
+    done
+done
+# Only the cities under the threat lose the yellow line. Red comes first.
+export RED_ALERT_MODE=all
+for order in missile-first near-first; do
+    rm -f "$STATE_FILE"
+    [[ "$order" == near-first ]] && handle_alert near 10 "$near" "[\"$yarkon\",\"Haifa\"]" "$now"
+    handle_alert missile 1 "" "[\"$yarkon\"]" "$now"
+    [[ "$order" == missile-first ]] && handle_alert near 10 "$near" "[\"$yarkon\",\"Haifa\"]" "$now"
+    assert_contains "$(run_pulse)" "${red_on}🚀 MISSILES · $yarkon"$'\033[0m · '"${yellow_on}⚠️ $near · Haifa"$'\033' "$order: each city once, red first"
+done
+# What replaces the yellow line for the same city, and what stands beside it.
+while IFS='|' read -r cat title want; do
+    rm -f "$STATE_FILE"
+    handle_alert near 10 "$near" '["Haifa"]' "$now"
+    handle_alert other "$cat" "$title" '["Haifa"]' "$now"
+    output=$(run_pulse)
+    assert_contains "$output" "$red_on" "$cat $title is red"
+    shown=replaced
+    [[ "$output" == *"$yellow_on"* ]] && shown=beside
+    assert_equals "$shown" "$want" "move near is $want: $cat $title"
+done <<'CASES'
+6|Fixture|replaced
+13|Fixture|replaced
+3|Fixture|replaced
+10|היכנסו מייד למרחב המוגן|replaced
+10|המשך שהייה במרחב המוגן|replaced
+10|חדירת מחבלים - אין לצאת מהמרחב המוגן|replaced
+10|אירוע רדיולוגי - הסתגרו במבנה|replaced
+101|Fixture|beside
+999|Fixture|beside
+10|שיבושים בצופרים|beside
+10|שהו בסמוך למרחב מוגן|beside
+CASES
+# Anything that is not exactly the instruction stays red.
+while IFS='|' read -r colour cat title; do
+    rm -f "$STATE_FILE"
+    handle_alert exact "$cat" "$title" '["Haifa"]' "$now"
+    output=$(run_pulse)
+    got=red
+    [[ "$output" == *"$yellow_on"* ]] && got=yellow
+    assert_contains "$output" "$title" "title shown: $title"
+    assert_equals "$got" "$colour" "$colour: cat $cat $title"
+done <<'EXACT'
+yellow|10|איום מאיראן - התקרבו למרחב המוגן
+yellow|14|איום מרצועת עזה - התקרבו למרחב מוגן
+red|1|איום מלבנון - התקרבו למרחב מוגן
+red|6|התקרבו למרחב מוגן
+red|999|התקרבו למרחב מוגן
+red|10|ירי רקטות וטילים - התקרבו למרחב מוגן
+red|10|התקרבו למרחב מוגן - היכנסו מייד
+red|10|התקרבו למרחב מוגן מייד
+red|10|התקרבו למרחב מוגן!
+red|10|איום מלבנון - היכנסו מייד - התקרבו למרחב מוגן
+red|10|איום מלבנון היכנסו מייד - התקרבו למרחב מוגן
+red|10|איום מלבנון, היכנסו - התקרבו למרחב מוגן
+red|10|איום מ - התקרבו למרחב מוגן
+red|10|איום מלבנון - היכנסו למרחב מוגן
+red|10|לא התקרבו למרחב מוגן
+EXACT
+# State saved by 3.8.0 (cat 10) and 3.7.x (cat 14, as main or nested).
+unset RED_ALERT_MODE
+export RED_ALERT_CITIES=Haifa
+seen="\"title\":\"$near\",\"cities\":[\"Haifa\"],\"last_seen_unix\":$((now-100)),\"first_seen_unix\":$((now-100))"
+active="$seen,\"display_until_unix\":$((now+120))"
+for density in minimal regular heavy taboola; do
+    for state in "{\"cat\":\"10\",$active}" "{\"cat\":\"14\",$active}" \
+        "{\"cat\":\"1\",\"cities\":[\"Haifa\"],\"first_seen_unix\":$((now-200)),\"display_until_unix\":$((now-1)),\"pre_alert\":{\"cat\":\"14\",$active}}"; do
+        printf '%s' "$state" > "$STATE_FILE"
+        output=$(run_pulse "" "$density")
+        assert_contains "$output" "${yellow_on}⚠️ $near · Haifa"$'\033' "$density stored move near is yellow"
+        assert_not_contains "$output" "$red_on" "$density stored move near is not red"
+        assert_not_contains "$(RED_ALERT_CITIES=Eilat run_pulse "" "$density")" "$near" "$density stored move near keeps the city filter"
+    done
+    printf '%s' "{\"cat\":\"1\",\"cities\":[\"Haifa\"],\"display_until_unix\":$((now+120)),\"pre_alert\":{\"cat\":\"14\",$active}}" > "$STATE_FILE"
+    output=$(run_pulse "" "$density")
+    assert_contains "$output" "${red_on}🚀 MISSILES" "$density missile wins over a nested move near"
+    assert_not_contains "$output" "$yellow_on" "$density nested move near is replaced"
+    for cat in 10 14; do
+        printf '%s' "{\"cat\":\"$cat\",$seen,\"display_until_unix\":$((now-1))}" > "$STATE_FILE"
+        output=$(run_pulse "" "$density")
+        assert_contains "$output" "🟡 Recent: ⚠️ $near · Haifa · 1m ago" "$density recent move near is yellow"
+        assert_not_contains "$output" "🔴" "$density recent move near is not red"
+    done
+done
+unset RED_ALERT_CITIES
+export RED_ALERT_MODE=all
+play_sound() { requested="$1"; }
+
 # State left by older daemons: 3.7.1 stored every flash as 14, an unreleased
 # 3.8.0 build added "advisory". Main, nested and recent must follow the same rule.
 title="יש להמשיך לשהות במרחב המוגן"

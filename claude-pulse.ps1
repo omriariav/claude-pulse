@@ -686,10 +686,26 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
         # Consider the nested pre-alert only after checking all active warnings.
         $nestedPre = $alert_data.pre_alert
         $alerts = @($alert_data) + @($alert_data.concurrent) + @($nestedPre)
+        # "Move near a protected space" is yellow. Every other instruction is red,
+        # so compare the whole title. SYNC: is_move_near_title in claude-pulse
+        $moveNear = '^(התקרבו למרחב ה?מוגן|איום מ[א-ת]+( [א-ת]+)? - התקרבו למרחב ה?מוגן)\z'
+        $beInside = 'היכנסו|המשך שהייה במרחב|לשהות במרחב|שהו במרחב|אין לצאת מהמרחב|במבנה'
+        # Yellow instructions wait until every red warning is known.
+        $nearAlerts = @()
+        $redCities = @()
+        function Format-PulseAlert($Background, $Icon, $Label, $Cities) {
+            $Cities = @($Cities | Where-Object { $_ })
+            $shown = $Cities -join " · "
+            if ($Cities.Count -gt 3) {
+                $shown = "$($Cities.Count) cities · $($Cities[[math]::Floor($now / 2) % $Cities.Count])"
+            }
+            if ($shown) { $shown = " · $shown" }
+            return "$Background $Icon $Label$shown $reset"
+        }
         foreach ($alert_data in $alerts) {
             if (-not $alert_data) { continue }
             $isNestedPre = [Object]::ReferenceEquals($nestedPre, $alert_data)
-            if ($isNestedPre -and $alert_segment) { continue }
+            if ($isNestedPre -and ($alert_segment -or $nearAlerts)) { continue }
             $alert_cat = [string]$alert_data.cat
             $alert_last_seen = [long]$alert_data.last_seen_unix
 
@@ -705,6 +721,11 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
                     $alert_active = $age -le 60
                 }
             }
+
+            $isMoveNear = $alert_cat -in '10','14' -and ([string]$alert_data.title -replace '\p{Cc}', ' ').Trim() -match $moveNear
+            # 3.7.x saved it as an advance notice, which everyone sees. It is an
+            # instruction for the listed cities only.
+            if ($isMoveNear) { $alert_cat = '10' }
 
             if ($alert_active) {
                 # Get alert icon and label
@@ -775,25 +796,29 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
                 }
 
                 # Build alert display
-                $red_bg = "${esc}[41;97m"
                 if ($filtered_cities.Count -gt 0 -or -not $all_cities -or ($alert_cat -eq "14" -and -not $isNestedPre)) {
+                    if ($isMoveNear) {
+                        $nearAlerts += @{ Title = ($alert_data.title -replace '\p{Cc}', ' '); Cities = $filtered_cities }
+                        continue
+                    }
                     $separator = if ($alert_segment) { " · " } else { "`n" }
-                    if ($filtered_cities.Count -le 3) {
-                        $city_display = $filtered_cities -join " · "
-                        if ($city_display) {
-                            $alert_segment += "$separator${red_bg} ${alert_icon} ${alert_label} · ${city_display} ${reset}"
-                        } else {
-                            $alert_segment += "$separator${red_bg} ${alert_icon} ${alert_label} ${reset}"
-                        }
-                    } else {
-                        $cycle_index = [math]::Floor($now / 2) % $filtered_cities.Count
-                        $cycling_city = $filtered_cities[$cycle_index]
-                        $count = $filtered_cities.Count
-                        $alert_segment += "$separator${red_bg} ${alert_icon} ${alert_label} · ${count} cities · ${cycling_city} ${reset}"
+                    $alert_segment += $separator + (Format-PulseAlert "${esc}[41;97m" $alert_icon $alert_label $filtered_cities)
+                    # A threat, or an instruction to be inside, replaces "move near" for
+                    # its cities. A drill, a siren fault or an unknown title does not.
+                    if ($alert_cat -match '^([1-8]|13|infiltration)$' -or ($alert_cat -in '10','14' -and $alert_data.title -match $beInside)) {
+                        $redCities += $filtered_cities
                     }
                 }
             }
         } # end foreach alert
+        # The other cities keep the yellow line, and it comes back for all of them
+        # when the red one runs out.
+        foreach ($near in $nearAlerts) {
+            $left = @($near.Cities | Where-Object { $_ -and $redCities -cnotcontains $_ })
+            if (@($near.Cities | Where-Object { $_ }).Count -gt 0 -and $left.Count -eq 0) { continue }
+            $separator = if ($alert_segment) { " · " } else { "`n" }
+            $alert_segment += $separator + (Format-PulseAlert "${esc}[43;30m" "⚠️" $near.Title $left)
+        }
     }
 
     # Match the daemon's PID, timestamp and state, even if the previous

@@ -686,6 +686,47 @@ _alert_icon_label() {
     esac
 }
 
+# "Move near a protected space" is yellow. Every other instruction is red, so
+# compare the whole title: nothing may follow, and the place in the threat form
+# is one or two Hebrew words. SYNC: $moveNear in claude-pulse.ps1
+is_move_near_title() {
+    local LC_ALL=C title="$1" place
+    title=${title#"${title%%[![:space:]]*}"}
+    title=${title%"${title##*[![:space:]]}"}
+    case "$title" in
+        "התקרבו למרחב מוגן"|"התקרבו למרחב המוגן") return 0 ;;
+        "איום מ"*" - התקרבו למרחב מוגן") place=${title%" - התקרבו למרחב מוגן"} ;;
+        "איום מ"*" - התקרבו למרחב המוגן") place=${title%" - התקרבו למרחב המוגן"} ;;
+        *) return 1 ;;
+    esac
+    place=${place#"איום מ"}
+    # Hebrew letters are the byte 0xD7 and one of 0x90 to 0xAA.
+    [[ "$place" != " "* && "$place" != *" " ]] || return 1
+    case "${place//$'\xd7'[$'\x90'-$'\xaa']/x}" in
+        *[!x\ ]*|*" "*" "*|"") return 1 ;;
+    esac
+}
+
+# Draw one warning. Args: $1=active or recent, $2=background, $3=label,
+# $4=cities, $5=first seen. Reads: alert_icon, alert_test_prefix, now.
+draw_alert() {
+    local state="$1" background="$2" label="$3" cities="$4" first_seen="$5"
+    local count shown text=$C_RED dot="🔴"
+    if [[ "$state" == recent ]]; then
+        [[ "$background" == "$C_YELLOW_BG" ]] && { text=$C_YELLOW; dot="🟡"; }
+        shown=$(echo "$cities" | head -2 | tr '\n' ',' | sed 's/,$//' | sed 's/,/ · /g')
+        alert_segment="\n${text}${dot} Recent: ${alert_icon} ${label} · ${shown} · $(( (now - first_seen) / 60 ))m ago${reset}"
+        return
+    fi
+    count=$(echo "$cities" | grep -c .)
+    if [[ "$count" -le 3 ]]; then
+        shown=$(printf '%s\n' "$cities" | awk 'NF {printf "%s%s", sep, $0; sep=" · "}')
+    else
+        shown="${count} cities · $(echo "$cities" | sed -n "$(( (now / 2) % count + 1 ))p")"
+    fi
+    alert_segment="\n${background}${alert_icon} ${alert_test_prefix}${label}${shown:+ · $shown}${reset}"
+}
+
 # amq-squad layer id used in launch.json extension paths (see record.go).
 _AMQ_SQUAD_LAYER="io.github.omriariav.amq-squad"
 
@@ -900,6 +941,9 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
         # does now, so each stays on one line without terminal controls.
         _clean_city='tostring | gsub("[[:cntrl:]]"; " ") | gsub("^\\s+|\\s+$"; "")'
         [[ "$RED_ALERT_MODE" == "all" ]] || prepare_city_terms
+        # Yellow instructions wait until every red warning is known.
+        red_cities=""
+        near_title=(); near_cities=(); near_state=(); near_first=(); near_prefix=()
         # Evaluate overlapping threats independently, including their own cities.
         # Bash reads a pipe byte by byte, which is slow for a large alert, so use
         # here-strings for whole rows. An empty one still gives one empty line.
@@ -920,6 +964,12 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
 
             # Evaluate main alert state
             main_state=$(evaluate_alert "$main_cat" "$main_display_until" "$main_first_seen" "$main_last_seen" "$now")
+
+            # 3.7.x saved "move near" as an advance notice, which everyone sees.
+            # It is an instruction for the listed cities only.
+            if [[ "$main_cat" == 14 ]] && is_move_near_title "$(printf '%s' "$alert_data" | jq -r '.title // "" | gsub("[[:cntrl:]]"; " ")' 2>/dev/null)"; then
+                main_cat=10
+            fi
 
             # Extract pre_alert fields in one jq call (if exists)
             pre_cat="" pre_display_until="0" pre_first_seen="0" pre_last_seen="0" pre_alert_id=""
@@ -984,6 +1034,10 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
                 _title_source="$alert_data"
                 [[ "$winner" == pre ]] && _title_source="$_pre_alert_json"
                 _title=$(printf '%s' "$_title_source" | jq -r '.title // "" | gsub("[[:cntrl:]]"; " ")' 2>/dev/null)
+                _move_near=false
+                case "$winner_cat" in
+                    10|14) is_move_near_title "$_title" && _move_near=true ;;
+                esac
                 # Only these titles announce alerts to come. Older daemons also
                 # used 14 for instructions already in force.
                 _advance=false
@@ -1014,34 +1068,43 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
                     alert_test_prefix="TEST "
                 fi
 
-                if [[ "$winner_state" == "active" ]]; then
-                    if [[ "$_advance" == true ]]; then
-                        alert_segment="\n${C_YELLOW_BG}${alert_icon} ${alert_test_prefix}Pre-alert — be prepared${_title:+ · $_title}${reset}"
-                    else
-                        city_count=$(echo "$winner_filtered" | grep -c .)
-                        if [[ "$city_count" -le 3 ]]; then
-                            city_display=$(printf '%s\n' "$winner_filtered" | awk 'NF {printf "%s%s", sep, $0; sep=" · "}')
-                            if [[ -n "$city_display" ]]; then
-                                alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label} · ${city_display}${reset}"
-                            else
-                                alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label}${reset}"
-                            fi
-                        else
-                            cycle_index=$(( (now / 2) % city_count ))
-                            cycling_city=$(echo "$winner_filtered" | sed -n "$((cycle_index + 1))p")
-                            alert_segment="\n${C_RED_BG}${alert_icon} ${alert_test_prefix}${alert_label} · ${city_count} cities · ${cycling_city}${reset}"
-                        fi
-                    fi
-                elif [[ "$winner_state" == "recent" ]]; then
-                    city_preview=$(echo "$winner_filtered" | head -2 | tr '\n' ',' | sed 's/,$//' | sed 's/,/ · /g')
-                    mins_ago=$(( (now - winner_first_seen) / 60 ))
-                    alert_segment="\n${C_RED}🔴 Recent: ${alert_icon} ${alert_label} · ${city_preview} · ${mins_ago}m ago${reset}"
+                if [[ "$_move_near" == true ]]; then
+                    near_title+=("$_title"); near_cities+=("$winner_filtered"); near_state+=("$winner_state")
+                    near_first+=("$winner_first_seen"); near_prefix+=("$alert_test_prefix")
+                elif [[ "$winner_state" == active && "$_advance" == true ]]; then
+                    alert_segment="\n${C_YELLOW_BG}${alert_icon} ${alert_test_prefix}Pre-alert — be prepared${_title:+ · $_title}${reset}"
+                else
+                    draw_alert "$winner_state" "$C_RED_BG" "$alert_label" "$winner_filtered" "$winner_first_seen"
+                    # A threat, or an instruction to be inside, replaces "move near" for
+                    # its cities. A drill, a siren fault or an unknown title does not.
+                    case "$winner_state:$winner_cat:$_title" in
+                        active:[1-8]:*|active:13:*|active:infiltration:*|\
+                        active:1[04]:*היכנסו*|active:1[04]:*"המשך שהייה במרחב"*|active:1[04]:*"לשהות במרחב"*|\
+                        active:1[04]:*"שהו במרחב"*|active:1[04]:*"אין לצאת מהמרחב"*|active:1[04]:*במבנה*)
+                            if [[ "$winner" == main ]]; then red_cities+="$main_filtered"$'\n'
+                            else red_cities+="$pre_filtered"$'\n'; fi ;;
+                    esac
                 fi
             fi
             if [[ -n "$previous_segment" ]]; then
                 alert_segment="${previous_segment}${alert_segment:+ · ${alert_segment#\\n}}"
             fi
         done <<< "$(jq -c --argjson now "$now" 'del(.concurrent), (.concurrent[]? | select(.display_until_unix >= $now))' "$_alert_state_file" 2>/dev/null)"
+        # The other cities keep the yellow line, and it comes back for all of them
+        # when the red one runs out.
+        for ((i = 0; i < ${#near_title[@]}; i++)); do
+            _listed="${near_cities[i]}"
+            _left=$(printf '%s\n\036\n%s\n' "$red_cities" "$_listed" |
+                LC_ALL=C awk '$0 == "\036" { part = 1; next } $0 == "" { next }
+                    !part { red[$0] = 1; next } !($0 in red)')
+            [[ -z "$_listed" || -n "$_left" ]] || continue
+            previous_segment="$alert_segment"
+            alert_icon="⚠️"; alert_test_prefix="${near_prefix[i]}"
+            draw_alert "${near_state[i]}" "$C_YELLOW_BG" "${near_title[i]}" "$_left" "${near_first[i]}"
+            if [[ -n "$previous_segment" ]]; then
+                alert_segment="${previous_segment} · ${alert_segment#\\n}"
+            fi
+        done
     fi
 fi
 

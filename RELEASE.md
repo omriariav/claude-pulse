@@ -1,5 +1,11 @@
 # Release Notes
 
+## v3.8.1 - Clearer warnings and updates that restart the alert daemon
+
+**Released:** January 2, 2027
+
+- **“Move near a protected space” is now yellow.** v3.8.0 showed it in red, like “enter now”. Yellow still means act now: go close to a protected space. Red means a threat, or an instruction to enter or stay inside. Only this exact instruction changed colour. A red warning for the same city replaces it. The sound is the same as before.
+
 ## v3.8.0 - Restore Red Alert polling and correct warning types
 
 **Released:** January 2, 2027

@@ -11,7 +11,8 @@ $advanceTitle = $flashTitles[11]
 $hebrewCity = -join [char[]](0x05DE, 0x05D8, 0x05D5, 0x05DC, 0x05D4)
 
 function Test-StatusLine {
-    param($Density, $Fields, [string[]]$Want, [string[]]$Absent, $Hide = '', $Width = 120)
+    param($Density, $Fields, [string[]]$Want, [string[]]$Absent, $Hide = '', $Width = 120,
+        $State, $Filter, $Colour)
     $payload = @{
         cwd = 'fixture'
         model = @{ id = 'claude-opus-4-8' }
@@ -105,6 +106,12 @@ function Test-StatusLine {
         # Match the daemon's BOM-less UTF-8 state even in Windows PowerShell 5.1.
         [IO.File]::WriteAllText((Join-Path $root 'red_alert_state.json'), ($row | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
     }
+    if ($State) {
+        # A complete saved state, for one city filter or for everyone.
+        $envs['RED_ALERT_STATE_DIR'] = $root
+        if ($Filter) { $envs['RED_ALERT_CITIES'] = $Filter } else { $envs['RED_ALERT_MODE'] = 'all' }
+        [IO.File]::WriteAllText((Join-Path $root 'red_alert_state.json'), ($State | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+    }
     if ($Fields -like 'feed-*') {
         $envs['RED_ALERT_MODE'] = 'all'
         $envs['RED_ALERT_STATE_DIR'] = $root
@@ -124,12 +131,19 @@ function Test-StatusLine {
         $stderr = $proc.StandardError.ReadToEndAsync()
         $proc.StandardInput.WriteLine(($payload | ConvertTo-Json -Depth 5 -Compress))
         $proc.StandardInput.Close()
-        $text = $proc.StandardOutput.ReadToEnd().TrimEnd() -replace '\x1b\[[0-9;]*m', ''
+        $raw = $proc.StandardOutput.ReadToEnd().TrimEnd()
+        $text = $raw -replace '\x1b\[[0-9;]*m', ''
         $proc.WaitForExit()
         $case = "$Density $Fields $Hide $Width"
         if ($proc.ExitCode -ne 0 -or $stderr.Result) { throw "$case exit $($proc.ExitCode) $($stderr.Result)" }
         foreach ($part in $Want) { if (-not $text.Contains($part)) { throw "$case missing $part in $text" } }
         foreach ($part in $Absent) { if ($text.Contains($part)) { throw "$case unexpected $part in $text" } }
+        if ($Colour) {
+            # The backgrounds in the order they appear.
+            $seen = @([regex]::Matches($raw, '\x1b\[(41;97|43;30)m') | ForEach-Object { if ($_.Groups[1].Value -eq '43;30') { 'yellow' } else { 'red' } }) -join ','
+            if (-not $seen) { $seen = 'none' }
+            if ($seen -ne $Colour) { throw "$case is $seen, not $Colour, in $text" }
+        }
         if ($Width -eq 47) {
             if ($text -notmatch "\n") { throw "$case did not wrap" }
             foreach ($line in ($text -split '\r?\n')) {
@@ -168,6 +182,48 @@ try {
     Test-StatusLine 'heavy' 'alert-nested' @('Fixture notice') @('MISSILES','daemon ON','PRE-ALERT')
     Test-StatusLine 'heavy' 'alert-startup' @('Transcript not found','INFILTRATION') @('ALL CLEAR')
     Test-StatusLine 'heavy' 'alert-infiltration' @('INFILTRATION','MISSILES','Second') @('ALL CLEAR')
+    # "Move near a protected space" is yellow, every other official title is red.
+    # Fixture order: the threat form, then the two plain forms.
+    $until = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 600
+    for ($i = 0; $i -lt $flashTitles.Count; $i++) {
+        $colour = if ($i -in 0, 22, 23) { 'yellow' } else { 'red' }
+        $label = if ($i -in 10, 11) { 'PRE-ALERT' } elseif ($colour -eq 'yellow') { '' } else { 'ALERT' }
+        $cat = if ($label -eq 'PRE-ALERT') { '14' } else { '10' }
+        Test-StatusLine 'minimal' "flash-$i" @($flashTitles[$i], $label) @('ALL CLEAR') -Colour $colour -State @{
+            cat = $cat; title = $flashTitles[$i]; cities = @('Haifa'); display_until_unix = $until }
+    }
+    $near = @{ cat = '10'; title = $flashTitles[0]; cities = @('Haifa','Tel Aviv - Across the Yarkon'); display_until_unix = $until }
+    $missile = @{ cat = '1'; title = ''; cities = @('Haifa'); display_until_unix = $until }
+    $past = @{ cat = '1'; title = ''; cities = @('Haifa'); display_until_unix = 1 }
+    $nested = @{ cat = '14'; title = $flashTitles[0]; cities = @('Haifa'); display_until_unix = $until }
+    foreach ($density in 'minimal','regular','heavy','taboola') {
+        Test-StatusLine $density 'near' @("$($near.title) $([char]0xB7) Tel Aviv - Across the Yarkon") @('Haifa','ALERT','MISSILES') -Filter 'Tel Aviv' -Colour yellow -State $near
+        Test-StatusLine $density 'near-elsewhere' @() @($near.title) -Filter Eilat -Colour none -State $near
+        foreach ($pair in @(@($near, $missile), @($missile, $near))) {
+            $both = $pair[0].Clone(); $both.concurrent = @($pair[1])
+            Test-StatusLine $density 'near-and-missile' @('MISSILES') @($near.title) -Filter Haifa -Colour red -State $both
+            Test-StatusLine $density 'near-and-missile-all' @('MISSILES','Across the Yarkon') @() -Colour 'red,yellow' -State $both
+        }
+        foreach ($pair in @(@($near, $past), @($past, $near))) {
+            $both = $pair[0].Clone(); $both.concurrent = @($pair[1])
+            Test-StatusLine $density 'near-after-missile' @($near.title) @('MISSILES') -Filter Haifa -Colour yellow -State $both
+        }
+        # State saved by 3.7.x: as the main warning, or nested in another one.
+        Test-StatusLine $density 'near-old' @("$($near.title) $([char]0xB7) Haifa") @('ALERT') -Filter Haifa -Colour yellow -State $nested
+        Test-StatusLine $density 'near-old-elsewhere' @() @($near.title) -Filter Eilat -Colour none -State $nested
+        $old = $past.Clone(); $old.pre_alert = $nested
+        Test-StatusLine $density 'near-nested' @("$($near.title) $([char]0xB7) Haifa") @('ALERT') -Filter Haifa -Colour yellow -State $old
+        $old = $missile.Clone(); $old.pre_alert = $nested
+        Test-StatusLine $density 'near-nested-missile' @('MISSILES') @($near.title) -Filter Haifa -Colour red -State $old
+    }
+    foreach ($case in @(@('1', $flashTitles[23]), @('999', $flashTitles[23]), @('10', "$($flashTitles[23])!"),
+        @('10', "$($flashTitles[23]) - $($flashTitles[16])"), @('10', "$($flashTitles[16]) - $($flashTitles[23])"))) {
+        Test-StatusLine 'minimal' 'not-near' @() @('ALL CLEAR') -Colour red -State @{
+            cat = $case[0]; title = $case[1]; cities = @('Haifa'); display_until_unix = $until }
+    }
+    $drill = $near.Clone(); $drill.concurrent = @(@{ cat = '101'; title = ''; cities = @('Haifa'); display_until_unix = $until })
+    Test-StatusLine 'heavy' 'near-and-drill' @('DRILL', $near.title) @() -Filter Haifa -Colour 'red,yellow' -State $drill
+    Remove-Item (Join-Path $root 'red_alert_state.json')
     $five = '5h:82% (1h20m)'
     $seven = '7d:50% (2d4h)'
     foreach ($density in 'minimal','regular','heavy','taboola') {
