@@ -1,8 +1,8 @@
 # claude-pulse
 
-> Real-time token usage monitoring for Claude Code status line | **v3.8.0**
+> Real-time token usage monitoring for Claude Code status line | **v3.8.1**
 
-> **Red Alert users must update to v3.8.0.** Since the feed moved, v3.7.1 and earlier receive no alerts. After updating, [restart and check the feed indicator](#red-alert-pikud-haoref).
+> **Red Alert users must update to v3.8.0 or later.** Since the feed moved, v3.7.1 and earlier receive no alerts. After updating, [restart and check the feed indicator](#red-alert-pikud-haoref).
 
 **claude-pulse** displays your current Claude Code token usage directly in your status line, helping you stay aware of context consumption without running `/context` manually.
 
@@ -95,10 +95,13 @@ cd claude-pulse
    {
      "statusLine": {
        "type": "command",
-       "command": "powershell -ExecutionPolicy Bypass -File C:/Users/YOUR_USERNAME/.claude/statusline-command.ps1"
+       "command": "powershell -ExecutionPolicy Bypass -File C:/Users/YOUR_USERNAME/.claude/statusline-command.ps1",
+       "refreshInterval": 5
      }
    }
    ```
+
+   `refreshInterval` redraws the line every 5 seconds. PowerShell starts slowly, and Claude Code cancels a redraw that is not done when the next one starts. Use a higher number if the line stops changing.
 
 4. Restart Claude Code
 
@@ -115,7 +118,8 @@ cd claude-pulse
    {
      "statusLine": {
        "type": "command",
-       "command": "~/.claude/statusline-command.sh"
+       "command": "~/.claude/statusline-command.sh",
+       "refreshInterval": 3
      }
    }
    ```
@@ -211,20 +215,44 @@ After adding your API key (for fallback), restart your terminal or run `source ~
 
 **Keep using the official Home Front Command app and sirens.** This status line is a helper. Its daemon stops after you close all Claude Code sessions.
 
-After the automatic update on macOS, **start a new Claude Code session**. The old daemon can keep running until then. On Linux, restart the daemon manually. The Windows script is not updated automatically: copy the new `claude-pulse.ps1` by hand. Check for 🟢 when no alert banner is showing.
+**To update:** run `/update-pulse` until it says the new version, then open a new Claude Code session. In `notify` mode nothing is installed until you run `/update-pulse`.
+
+- **macOS:** from v3.8.1 on, the updater also restarts the alert daemon, so later updates take effect at once. The update *to* v3.8.1 is still done by the old updater and needs the new session. If a restart fails, the next session tries again.
+- **Linux:** restart the daemon by hand.
+- **Windows:** the script is not updated automatically. Copy the new `claude-pulse.ps1` by hand.
+
+Then check for 🟢 when no alert banner is showing.
+
+**The status line needs a redraw timer.** Claude Code redraws it only on activity, unless `statusLine` in `~/.claude/settings.json` has a `refreshInterval`. Without it, a quiet window can keep an old sign, also a green one, and miss a new alert until the next activity. New installs set it to 3 seconds. An update never changes your settings: run `/update-pulse` and say yes, or add the line yourself:
+
+```json
+"statusLine": {
+  "type": "command",
+  "command": "~/.claude/statusline-command.sh",
+  "refreshInterval": 3
+}
+```
 
 | Indicator | What it means |
 | --- | --- |
-| 🟢 Alerts daemon ON | The running daemon read the feed successfully within the last 30 seconds. Green says nothing about safety or whether every alert arrived. |
+| 🟢 Alerts daemon ON | At the last redraw, the running daemon had read the feed successfully within 30 seconds. With the timer, the last redraw was a few seconds ago. Green says nothing about safety or whether every alert arrived. |
 | 🟡 Checking alerts feed | The daemon is waiting for its first successful read. |
 | 🟡 Alerts feed stale | The last good read is missing or at least 30 seconds old. A cached warning may still be visible. |
 | 🟡 Alerts daemon outdated or a daemon version with a restart hint | The installed and running versions differ. Start a new session on macOS or restart the daemon manually on Linux. |
+| 🟡 Alerts can be old: run /update-pulse | Your status line has no redraw timer. This replaces green until you add one. It stays hidden if a project or managed settings file has its own `statusLine`. `CLAUDE_PULSE_HIDE_REFRESH_HINT=1` turns it off. |
+| 🟡 Alerts: no known city matches "…" | A name in `RED_ALERT_CITIES` matches no city in the official list, so it never shows an alert. Correct the name. This replaces green, also when the other names are fine. A name that is not in English letters is shown by its place in your filter. There is no hint without a readable `~/.claude/districts_eng.json`, and none in the Windows script. |
 | 🔕 | The daemon is stopped. |
 | TEST alerts | Offline test mode uses simulated alerts. |
 
+**Red and yellow warnings.** Red is a threat, or an instruction to enter or stay in a protected space. Anything unclear is red too. Yellow “Move near a protected space” also means **act now**: go close to one and be ready to enter. Yellow “Pre-alert — be prepared” means that alerts are expected soon. A real threat, or an order to be inside, replaces the yellow instruction for the same city, and the yellow one comes back if it lasts longer. A drill or an unknown red message stands beside it.
+
+**Sounds (macOS and Linux).** Missiles, hostile aircraft, infiltration and a general message that orders you to enter a protected space or a building now play the urgent sound. “Move near”, “stay” and early warnings play the soft one.
+
+**English only.** The status line shows fixed English text for each official title, and English city names. Text it does not know becomes “Home Front Command alert, check the app”. A city without an English name becomes “1 area, check the app”. The original Hebrew is in the official app and in the daemon log. City filters still work in both languages.
+
 Compact layouts may show just the green or muted icon. If the feed stays stale, check the daemon log in `~/.local/state/claude-pulse/red_alert_daemon.log`.
 
-Live category 13 means **infiltration**. No category number stands for “all clear”. A known ending title is not shown as a new warning, and it does not remove an earlier one: each warning stays until its own display time runs out. Separate warnings can appear together, each with its own cities and display time. Advance warnings say “be prepared”. For instructions already in force, read the feed's original title.
+Live category 13 means **infiltration**. None of the category numbers means “all clear”. A known ending title is not shown as a new warning, and it does not remove an earlier one: each warning stays until its own display time runs out. Separate warnings can appear together, each with its own cities and display time. Advance warnings say “be prepared”. For instructions already in force, follow the official app.
 
 #### Setup
 
@@ -266,7 +294,7 @@ You can also configure directly in `~/.claude/settings.json`:
 }
 ```
 
-Supports English city names, Hebrew names, zone-specific names (e.g., `Tel Aviv - City Center`), and fuzzy substring matching. Spell English names as in the official list, `~/.claude/districts_eng.json`: for example `Metulla`, not `Metula`. Common spellings of larger cities, such as `Beersheba`, work too. Any other name matches nothing.
+Supports English city names, Hebrew names, zone-specific names (e.g., `Tel Aviv - City Center`), and fuzzy substring matching. Spell English names as in the official list, `~/.claude/districts_eng.json`: for example `Metulla`, not `Metula`. Common spellings of larger cities, such as `Beersheba`, work too. Any other name matches nothing, and the status line shows a yellow hint.
 
 An advance notice (“Pre-alert — be prepared”) is shown to every user, whatever the city filter. Only while another warning is active does it follow the filter too.
 
@@ -279,6 +307,7 @@ An advance notice (“Pre-alert — be prepared”) is shown to every user, what
 | `CLAUDE_PULSE_HIDE_RESET` | `1` | Hide the 5h and 7d reset countdowns while keeping the percentages |
 | `CLAUDE_PULSE_HIDE_DURATION` | `1` | Hide elapsed session time |
 | `CLAUDE_PULSE_HIDE_SPEND` | `1` | Hide the `day ~$X` segment (today's estimated AI spend, read from `~/.cache/spend-today/today.json`; shown only when the file's `day` is today in the timezone its `tz` field names and the file is at most 15 minutes old, and hidden while a Red Alert banner is showing; `CLAUDE_PULSE_SPEND_FILE` overrides the path) |
+| `CLAUDE_PULSE_HIDE_REFRESH_HINT` | `1` | Hide the reminder about the missing redraw timer |
 | `CLAUDE_PULSE_WRAP` | `off` | Turn off responsive wrapping. By default, when Claude Code passes the terminal width (`COLUMNS`), a row that does not fit is broken between segments onto extra rows instead of being cut off with `…` |
 | `NO_COLOR` | (any) | Strip all ANSI color in `taboola` mode |
 | `CLAUDE_PULSE_HIDE_DIFF` | `1` | Hide git diff stats (📝) |
@@ -332,7 +361,8 @@ You can! But claude-pulse offers:
 
 | Version | Highlights |
 |---------|-----------|
-| **v3.8.0** | Restores Red Alert polling, warns when the feed is stale, corrects infiltration and other alert labels, and keeps overlapping warnings visible. Start a new Claude Code session after updating on macOS. |
+| **v3.8.1** | On macOS an update restarts the alert daemon. Redraws every 3 seconds, warns about unknown city names, shows “move near a protected space” in yellow, plays the urgent sound for “enter now”, and shows alerts in English only. Run `/update-pulse` once more for the redraw timer. |
+| **v3.8.0** | Restores Red Alert polling, warns when the feed is stale, corrects infiltration and other alert labels, and keeps overlapping warnings visible. |
 | **v3.7.1** | Interrupted updates roll back at the next start without waiting for the hourly check. The status line tells you when the alert daemon restarts on macOS and when to restart it manually on Linux. |
 | **v3.7.0** | Reset times and session duration — from 50% use, `5h` and `7d` show the time left until the limit resets (`5h:82% (1h20m)`), and the status line shows how long the session has been running (`⏱ 1h23m`); in all four densities and in `claude-pulse.ps1`; hide them with `CLAUDE_PULSE_HIDE_RESET` / `CLAUDE_PULSE_HIDE_DURATION`; the Windows script no longer uses syntax that Windows PowerShell 5.1 can't parse (copy the new script by hand to update) |
 | **v3.6.0** | Responsive wrapping — on a narrow terminal (a phone, a split pane) a row that does not fit breaks between segments onto extra rows instead of being cut off with `…`, in all four Bash densities; uses the width Claude Code passes (`COLUMNS`), keeps a Red Alert banner whole, output unchanged when everything fits; `CLAUDE_PULSE_WRAP=off` turns it off; `taboola` no longer prints a `substring expression` error when the session has a name |

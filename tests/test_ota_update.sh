@@ -34,7 +34,7 @@ trap cleanup EXIT
 
 mkdir -p "$FAKE_CLAUDE_DIR" "$FAKE_CACHE_DIR" "$FAKE_STATE_DIR" "$MOCK_RELEASE_DIR"
 
-# The run after a successful update consumes its restart request. Never contact launchd.
+# A restart is tried after a successful update. Never contact launchd.
 mkdir "$TEST_DIR/bin"
 export LAUNCHCTL_LOG="$TEST_DIR/launchctl.log"
 : > "$LAUNCHCTL_LOG"
@@ -181,6 +181,9 @@ chmod +x "${TEST_DIR}/test_update.sh"
 edit_fixture "s|https://api.github.com/repos/\${REPO}/releases/latest|http://localhost:${MOCK_SERVER_PORT}/api_response.json|" "${TEST_DIR}/test_update.sh"
 # Remove HTTPS-only restriction for local HTTP mock server
 edit_fixture "s|--proto '=https' --tlsv1.2 ||g" "${TEST_DIR}/test_update.sh"
+# The fake launchctl starts nothing. Do not wait long for a daemon.
+edit_fixture 's/^RESTART_WAIT=15 .*/RESTART_WAIT=1/' "${TEST_DIR}/test_update.sh"
+check "restart wait shortened" 'grep -qx "RESTART_WAIT=1" "${TEST_DIR}/test_update.sh"'
 # Disable gh CLI in test (mock server is HTTP, not GitHub API)
 edit_fixture 's|command -v gh|command -v _gh_disabled_for_test|g' "${TEST_DIR}/test_update.sh"
 # Allow localhost in domain pinning for mock server
@@ -276,14 +279,29 @@ check_old_install "interrupted apply"
 run_update auto
 check "ordinary retry within the hour made no HTTP requests" '[[ ! -s "$REQUEST_LOG" ]]'
 
+check "no restart without a successful update" '[[ ! -s "$LAUNCHCTL_LOG" && ! -e "$FAKE_STATE_DIR/daemon_restart_requested" ]]'
+
+echo "--- Test: Failed health check ---"
+unhealthy="$TEST_DIR/unhealthy.sh"
+cp "$TEST_DIR/test_update.sh" "$unhealthy"
+edit_fixture 's/^    new_ver=\$(get_installed_version)$/    new_ver=0.0.0/' "$unhealthy"
+rm -f "$FAKE_CACHE_DIR/last_update_check"
+: > "$UPDATE_LOG"
+RED_ALERT_MODE=all run_update auto "$unhealthy" || true
+check "failed health check rolls back" 'grep -Fq "Rolled back to v$current_ver" "$UPDATE_LOG"'
+check "no restart after a rollback" '[[ ! -s "$LAUNCHCTL_LOG" && ! -e "$FAKE_STATE_DIR/daemon_restart_requested" ]]'
+check_old_install "failed health check"
+
 echo "--- Test: Full OTA auto-update flow ---"
 # Make the successful apply create its own backup.
 rm -rf "$FAKE_CACHE_DIR/versions/v$current_ver"
 : > "$UPDATE_LOG"
 rm -f "${FAKE_CACHE_DIR}/last_update_check"
 
-# Run auto-update
-run_update auto
+# Run auto-update, for a Red Alert user whose daemon does not come back
+status=0
+RED_ALERT_MODE=all run_update auto || status=$?
+check "a failed restart does not fail the update" '[[ "$status" == 0 && ! -e "$FAKE_CACHE_DIR/apply_in_progress" ]]'
 
 # Verify results
 echo ""
@@ -308,8 +326,17 @@ check "update notification file created" '[[ -f "$FAKE_CACHE_DIR/update_notifica
 notif_ver=$(head -1 "$FAKE_CACHE_DIR/update_notification" 2>/dev/null)
 check "notification shows v${FAKE_VER}" '[[ "$notif_ver" == "$FAKE_VER" ]]'
 
-check "daemon restart marker created" '[[ -f "$FAKE_STATE_DIR/daemon_restart_requested" ]]'
-check "restart deferred until next run" '[[ ! -s "$LAUNCHCTL_LOG" ]]'
+check "restart request stays after a failed restart" '[[ "$(cat "$FAKE_STATE_DIR/daemon_restart_requested")" == "$FAKE_VER" ]]'
+service="gui/$(id -u)/com.claude-pulse.red-alert"
+if [[ "$OSTYPE" == darwin* ]]; then
+    check "failed restart is logged" 'grep -Fq "Daemon restart failed, the next session tries again" "$UPDATE_LOG"'
+    check "one restart, then one start without -k" '[[ "$(grep -A2 kickstart "$LAUNCHCTL_LOG" | tr "\n" " ")" == "kickstart -k $service "*"kickstart $service "* ]]'
+    : > "$LAUNCHCTL_LOG"
+    run_update auto
+    check "no second update within the hour" '[[ ! -s "$LAUNCHCTL_LOG" ]]'
+else
+    check "no launchctl calls outside macOS" '[[ ! -s "$LAUNCHCTL_LOG" ]]'
+fi
 
 check "staging cleaned up" '[[ ! -d "$FAKE_STAGING" ]]'
 
@@ -418,14 +445,16 @@ avail_output=$(echo "$PULSE_INPUT" | CLAUDE_PULSE_CACHE_DIR="$BADGE_CACHE" CLAUD
 check "badge: shows available version" 'echo "$avail_output" | grep -q "available"'
 rm -f "$BADGE_CACHE/update_available"
 
+echo "--- Test: Update without Red Alert ---"
+# install.sh creates this file for everyone.
+mkdir -p "$HOME/Library/LaunchAgents"
+echo '<key>HOME</key>' > "$HOME/Library/LaunchAgents/com.claude-pulse.red-alert.plist"
+rm -f "$FAKE_CACHE_DIR/last_update_check" "$FAKE_CACHE_DIR/update_available"
+run_update auto
+check "update applied" 'cmp -s "$FAKE_RELEASE_SRC/red-alert-daemon.sh" "$FAKE_CLAUDE_DIR/red-alert-daemon.sh"'
+check "no restart without Red Alert" '[[ ! -s "$LAUNCHCTL_LOG" ]]'
 if [[ "$OSTYPE" == darwin* ]]; then
-    if printf 'kickstart\n-k\ngui/%s/com.claude-pulse.red-alert\n\n' "$(id -u)" | cmp -s - "$LAUNCHCTL_LOG"; then
-        pass "fake launchctl received exactly one restart for the alert service"
-    else
-        fail "unexpected fake launchctl log: $(cat "$LAUNCHCTL_LOG")"
-    fi
-else
-    check "no launchctl calls outside macOS" '[[ ! -s "$LAUNCHCTL_LOG" ]]'
+    check "no restart request without Red Alert" '[[ ! -e "$FAKE_STATE_DIR/daemon_restart_requested" ]]'
 fi
 
 # Exercise the actual SessionStart restart hook, even inside the one-hour
@@ -498,6 +527,85 @@ SH
     [[ "$after" == *"🟢 Alerts daemon ON"* ]]
 )
 pass "edited daemon replaced, old child stopped and updated child polling after SessionStart"
+
+# The update itself replaces the daemon. launchctl is a stub that stops and
+# starts only the daemon it recorded, after a check that it is still that one.
+if [[ "$OSTYPE" == darwin* ]]; then
+echo "--- Test: The update restarts the daemon ---"
+(
+    export HOME="$TEST_DIR/onestep-home"
+    installed="$HOME/.claude"
+    state="$HOME/.local/state/claude-pulse"
+    unset RED_ALERT_STATE_DIR RED_ALERT_STATE_FILE RED_ALERT_PID_FILE
+    export RED_ALERT_SOUND=off RED_ALERT_POLL_INTERVAL=0.1 DAEMON_PATH="$TEST_DIR/onestep-bin:$PATH"
+    mkdir -p "$installed" "$state" "$TEST_DIR/onestep-bin" "$TEST_DIR/onestep-launchctl"
+    printf '#!/bin/bash\nprintf "\\n200 "\n' > "$TEST_DIR/onestep-bin/curl"
+    cat > "$TEST_DIR/onestep-launchctl/daemonctl" <<'SH'
+#!/bin/bash
+# daemonctl stop|start: only the process recorded in $HOME/daemon.pid.
+daemon="$HOME/.claude/red-alert-daemon.sh"
+if [[ "$1" == stop ]]; then
+    pid=$(cat "$HOME/daemon.pid" 2>/dev/null) || exit 0
+    [[ "$pid" =~ ^[1-9][0-9]+$ && "$(ps -p "$pid" -o command=)" == *"$daemon"* ]] || exit 0
+    kill "$pid"
+    for ((i = 0; i < 100; i++)); do ps -p "$pid" >/dev/null || break; sleep 0.1; done
+else
+    PATH="$DAEMON_PATH" RED_ALERT_MODE=all nohup "$daemon" >/dev/null 2>&1 &
+    echo "$!" > "$HOME/daemon.pid"
+fi
+SH
+    cat > "$TEST_DIR/onestep-launchctl/launchctl" <<'SH'
+#!/bin/bash
+here=$(dirname "$0")
+echo "$*" >> "$HOME/launchctl.log"
+case "$*" in
+    "kickstart -k gui/$(id -u)/com.claude-pulse.red-alert")
+        "$here/daemonctl" stop
+        [[ "$(cat "$HOME/mode")" == lost ]] || "$here/daemonctl" start ;;
+    "kickstart gui/$(id -u)/com.claude-pulse.red-alert") "$here/daemonctl" start ;;
+    *) exit 1 ;;
+esac
+SH
+    chmod +x "$TEST_DIR/onestep-bin/curl" "$TEST_DIR/onestep-launchctl/"*
+    daemonctl="$TEST_DIR/onestep-launchctl/daemonctl"
+    trap '"$daemonctl" stop' EXIT
+    wait_until() { local i; for ((i = 0; i < 80; i++)); do if eval "$1"; then return 0; fi; sleep 0.1; done; echo "Timed out: $1" >&2; return 1; }
+    updater="$TEST_DIR/onestep.sh"
+    cp "$TEST_DIR/test_update.sh" "$updater"
+    edit_fixture 's/^RESTART_WAIT=.*/RESTART_WAIT=5/' "$updater"
+    # "lost": launchd stops the old daemon and the new one does not start.
+    for mode in normal lost; do
+        echo "$mode" > "$HOME/mode"
+        "$daemonctl" stop
+        cp "$SCRIPT_DIR/claude-pulse" "$installed/statusline-command.sh"
+        cp "$SCRIPT_DIR/red-alert-daemon.sh" "$SCRIPT_DIR/update.sh" "$installed/"
+        rm -f "$HOME/.cache/claude-pulse/last_update_check" "$HOME/launchctl.log"
+        "$daemonctl" start
+        wait_until 'grep -q " ok$" "$state/feed_status" 2>/dev/null && [[ "$(cat "$state/daemon_version" 2>/dev/null)" == "$current_ver" ]]'
+        old=$(cat "$state/red_alert_daemon.pid")
+        now=$(date +%s)
+        echo "{\"alert_id\":\"a\",\"cat\":\"1\",\"title\":\"\",\"cities\":[\"Haifa\"],\"last_seen_unix\":$now,\"first_seen_unix\":$now,\"display_until_unix\":$((now + 300))}" > "$state/red_alert_state.json"
+        cp "$state/red_alert_state.json" "$HOME/before.json"
+        # Without the settings in the environment: the running daemon says enough.
+        PATH="$TEST_DIR/onestep-launchctl:$PATH" CLAUDE_PULSE_AUTO_UPDATE=auto bash "$updater"
+        new=$(cat "$state/red_alert_daemon.pid")
+        [[ "$new" != "$old" && "$(cat "$state/daemon_version")" == "$FAKE_VER" ]]
+        if kill -0 "$old" 2>/dev/null; then echo "Old daemon still runs" >&2; exit 1; fi
+        kill -0 "$new"
+        [[ ! -e "$state/daemon_restart_requested" ]]
+        grep -q "Daemon restarted" "$state/update.log"
+        wait_until 'grep -q "^$new [0-9]* ok$" "$state/feed_status"'
+        cmp "$HOME/before.json" "$state/red_alert_state.json"
+        show() { RED_ALERT_MODE=all CLAUDE_PULSE_DENSITY=regular "$installed/statusline-command.sh" <<< "$PULSE_INPUT"; }
+        output=$(show)
+        [[ "$output" == *"MISSILES"*"Haifa"* && "$output" != *"🟡"* ]]
+        rm "$state/red_alert_state.json"
+        [[ "$(show)" == *"🟢 Alerts daemon ON"* ]]
+        [[ "$(grep -c -- ' -k ' "$HOME/launchctl.log")" == 1 ]]
+    done
+)
+pass "one update: new daemon polls, no session start, the active warning stays, also when the first restart is lost"
+fi
 
 # --- Results ---
 echo ""

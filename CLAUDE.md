@@ -67,7 +67,7 @@ Key alignment rules:
 - **Regular** line 2: `%2d` for 5h/7d/Fable
 - **Heavy** line 2: `%2d` for 5h, `%3d` for 7d/Fable, `%4s` for cost
 
-Env vars: `CLAUDE_PULSE_DENSITY` (minimal/regular/heavy/taboola), `CLAUDE_PULSE_HIDE_RESET` (hide both rate countdowns), `CLAUDE_PULSE_HIDE_DURATION` (hide elapsed session time), `CLAUDE_PULSE_HIDE_COST` (set to hide `💰` in heavy/taboola mode — recommended for Max/Pro users), `CLAUDE_PULSE_HIDE_DIFF` (set to hide `📝` git diff stats), `CLAUDE_PULSE_HIDE_SPEND` (set to hide the `day ~$X` spend segment), `CLAUDE_PULSE_SPEND_FILE` (spend cache path override), `CLAUDE_PULSE_WRAP` (`off` disables responsive wrapping), `CLAUDE_PULSE_DEBUG_RATE_LIMITS=1` (one-shot privacy-safe dump of received rate-limit key names — see the Statusline JSON schema section)
+Env vars: `CLAUDE_PULSE_DENSITY` (minimal/regular/heavy/taboola), `CLAUDE_PULSE_HIDE_RESET` (hide both rate countdowns), `CLAUDE_PULSE_HIDE_DURATION` (hide elapsed session time), `CLAUDE_PULSE_HIDE_COST` (set to hide `💰` in heavy/taboola mode — recommended for Max/Pro users), `CLAUDE_PULSE_HIDE_DIFF` (set to hide `📝` git diff stats), `CLAUDE_PULSE_HIDE_SPEND` (set to hide the `day ~$X` spend segment), `CLAUDE_PULSE_SPEND_FILE` (spend cache path override), `CLAUDE_PULSE_HIDE_REFRESH_HINT` (hide the hint about a missing `refreshInterval`), `CLAUDE_PULSE_WRAP` (`off` disables responsive wrapping), `CLAUDE_PULSE_DEBUG_RATE_LIMITS=1` (one-shot privacy-safe dump of received rate-limit key names — see the Statusline JSON schema section)
 
 ### Daily spend segment (`day ~$X`)
 
@@ -108,7 +108,7 @@ Shows uncommitted changes (staged + unstaged) via `LC_ALL=C git diff HEAD --shor
 - Sets terminal tab title to conversation name via OSC escape sequence (`\033]0;...\007`)
 - Only fires when Claude Code doesn't provide its own `session_name` (avoids overwriting `/rename`)
 - Sanitizes control characters to prevent terminal escape injection
-- Deduped via `~/.cache/claude-pulse/.last_tab_title` — only writes when name changes
+- Deduped via `~/.cache/claude-pulse/{session_id}.title` — only writes when name changes
 - Uses delayed background write (300ms) to fire after Claude Code's own title-setting
 - Works across all modern terminals: Warp, iTerm2, WezTerm, Terminal.app, Kitty, Alacritty
 - Configurable: `CLAUDE_PULSE_TAB_TITLE=off` to disable (on by default)
@@ -117,8 +117,13 @@ Shows uncommitted changes (staged + unstaged) via `LC_ALL=C git diff HEAD --shor
 
 - `red-alert-daemon.sh` polls `https://www.oref.org.il/warningMessages/alert/Alerts.json`. The Bash and PowerShell status lines read local state. Keep their category handling and feed indicators in sync.
 - State lives in `~/.local/state/claude-pulse/` by default. The daemon writes `red_alert_state.json`, `red_alert_daemon.pid`, `daemon_version` and `feed_status`. The last file contains the PID, Unix timestamp and `checking`, `mock` or `ok`. Only a recent `ok` from the running PID permits green.
-- The macOS SessionStart hook processes `daemon_restart_requested`. The daemon exits after Claude Code closes. On Linux, restart the daemon manually after updates.
+- On macOS `update.sh` restarts the daemon after a successful update (`restart_daemon`: launchd label only, never by process name) and checks that the installed version runs. `daemon_restart_requested` stays until that worked; the SessionStart hook processes it too. Nothing after the apply marker may fail the update. No restart after a rollback or without Red Alert settings. The daemon exits after Claude Code closes. On Linux, restart the daemon manually after updates.
+- `check_city_filter` warns about a name in `RED_ALERT_CITIES` that matches no city in `districts_eng.json`. It saves the answer in `city_filter_check`, so a redraw stays cheap. Without a usable list it says nothing. It replaces green only, never an alert or a feed notice. Bash only: the PowerShell script has no city list.
+- `is_enter_title` in the daemon decides which general messages (live 10 or 14) order people to go inside now. They have the urgent sound and their own cooldown, `enter`. Sounds exist only in the daemon.
+- `refreshInterval` in `statusLine` runs the script every few seconds in every window, and Claude Code cancels a run that is still busy. Keep one redraw well under a second: limit slow commands with `run_limited`, save a cache before a slow request, never write the git index (`-c diff.autoRefreshIndex=false`), never start or stop the daemon. `needs_refresh_timer` shows a hint when the user's settings lack the timer. Updates never edit `settings.json`.
 - Live numbers differ from historical categories. Live 13 means infiltration. Store it as `cat=infiltration` with `live_cat=13` for older readers. Never infer an all-clear from a number or from a missing one: an entry that names a city but has no number is stored as `cat=unknown`. Without a city it is not an alert. Only confirmed ending titles suppress an update. They never remove an earlier warning.
+- “Move near a protected space” (live 10, or 14 saved by 3.7.x) is the only yellow instruction. `is_move_near_title` and `$moveNear` compare the whole title. Every other title is red, and unsure means red. It is drawn after the red warnings, without the cities of an active threat or of an instruction to be inside. The colour tables in `test_alert_routing.sh` and `test_timing.ps1` list every official title.
+- The status line never shows Hebrew. `ALERT_TITLES` in `claude-pulse` holds one fixed English text for each title, and `claude-pulse.ps1` has the same lines. Spelling is normalized for that lookup only, never for the colour. Change a text in both scripts and in `tests/alert-titles.tsv`. Never soften one, never drop an unknown title or an unnamed city. The daemon log and the saved state keep the Hebrew original.
 - Keep city mappings compatible with Bash 3.2. `cities` and `cities_en` are paired by index, so never sort or filter one alone. Merge active waves of the same type and retain other warnings in `concurrent`. Advance notices can live in `pre_alert`. Display through the later of 60 seconds after the last sighting and 180 seconds after the first.
 - `RED_ALERT_MODE=mock` uses offline scenarios. For tests use a temporary HOME and `RED_ALERT_STATE_DIR`, with sound off or a stub player.
 
@@ -150,6 +155,7 @@ RED_ALERT_MODE=mock echo '{"cwd":"/test","model":{"id":"claude-opus-4-6"},"conte
 
 - **`update.sh`**: Singleton-locked updater triggered by SessionStart hook. Checks GitHub releases (gh CLI for private repos, curl fallback), downloads tarball, verifies SHA256 checksum (fail-closed), validates scripts (syntax + shebang), applies atomically with backup/rollback.
 - **`release.sh`**: Builds release tarball, computes SHA256, uploads both as GitHub release assets. Validates version consistency, clean tree, no existing tag.
+- **Advice to users**: run `/update-pulse` until it says the new version, then open a new session. In `notify` mode nothing is installed until `/update-pulse` runs.
 - **Statusline badges**: `🔄 Updated to vX.Y.Z` (auto-applied) or `🔄 vX.Y.Z available` (notify mode). Read-only file checks, no network I/O.
 - **Security**: Domain pinning (github.com only), fail-closed checksums, `umask 077`, crash recovery via `apply_in_progress` marker, stale lock recovery (10 min TTL).
 - **Config**: `CLAUDE_PULSE_AUTO_UPDATE` — `auto` (default) or `notify`. `CLAUDE_PULSE_TAB_TITLE` — `on` (default) or `off`.

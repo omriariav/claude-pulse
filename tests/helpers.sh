@@ -33,6 +33,10 @@ setup() {
     # it per-invocation with an env prefix.
     unset CLAUDE_PULSE_HIDE_COST CLAUDE_PULSE_HIDE_DIFF CLAUDE_PULSE_HIDE_SPEND
     unset CLAUDE_PULSE_HIDE_RESET CLAUDE_PULSE_HIDE_DURATION
+    # The dev's own settings.json must not replace the green sign with a hint.
+    export CLAUDE_PULSE_HIDE_REFRESH_HINT=1
+    # The dev's own city list must not decide about a test's city filter.
+    export RED_ALERT_DISTRICTS_FILE="${TEST_TMPDIR}/no-districts.json"
     # Sandbox the spend cache so a real ~/.cache/spend-today/today.json never
     # adds a "day ~$X" segment to other suites' output. test_spend.sh points
     # this at its own file per-invocation.
@@ -48,7 +52,7 @@ cleanup() {
     unset RED_ALERT_CITIES RED_ALERT_MODE RED_ALERT_STATE_DIR RED_ALERT_STATE_FILE RED_ALERT_PID_FILE
     unset CLAUDE_PULSE_CACHE_DIR
     unset CLAUDE_PULSE_DEBUG_RATE_LIMITS CLAUDE_PULSE_DEBUG_RATE_LIMITS_FILE
-    unset CLAUDE_PULSE_SPEND_FILE
+    unset CLAUDE_PULSE_SPEND_FILE RED_ALERT_DISTRICTS_FILE
 }
 
 # Run claude-pulse with minimal JSON input
@@ -89,6 +93,15 @@ setup_expired_state() {
     local cities_json="$2"
     local expired_time=$(( $(date +%s) - 120 ))
     setup_mock_state "$cat" "$cities_json" "ירי רקטות וטילים" "$expired_time"
+}
+
+# The English text the status line must show for a Hebrew title. The list is
+# separate from the one in the code, so that a change there is noticed. Outside
+# the C locale, awk on macOS calls different Hebrew strings equal.
+UNKNOWN_TITLE="Home Front Command alert, check the app"
+en_title() {
+    TITLE="$1" LC_ALL=C awk -F'\t' -v unknown="$UNKNOWN_TITLE" '$1 == ENVIRON["TITLE"] { print $2; found = 1; exit }
+        END { if (!found) print unknown }' "$SCRIPT_DIR/tests/alert-titles.tsv"
 }
 
 assert_contains() {

@@ -1,5 +1,5 @@
 #!/bin/bash
-# red-alert-daemon.sh v3.8.0: Background daemon for Pikud HaOref alert monitoring
+# red-alert-daemon.sh v3.8.1: Background daemon for Pikud HaOref alert monitoring
 # Polls the official alert API every 2 seconds and writes state to disk
 # Supports: normal mode (API), all mode (API, no filter), mock mode (offline testing)
 
@@ -98,6 +98,34 @@ is_resolution_title() {
     esac
 }
 
+# Does a general message order people to go inside now? The only place that
+# decides this. The status line colours more than that red: also "stay", and any
+# title it is not sure about. The order must be the last part of the title, after
+# the threat, and start with the verb: "stay", "do not" or "if" before it is no
+# order to enter now.
+is_enter_title() {
+    local LC_ALL=C title="$1" mark word
+    # An official drill title starts with the word "drill".
+    [[ "$title" != "תרגיל"* ]] || return 1
+    # One spelling: hyphens and dashes, spaces, invisible direction marks.
+    for mark in $'\xd6\xbe' $'\xe2\x80'{$'\x90',$'\x91',$'\x92',$'\x93',$'\x94',$'\x95'}; do
+        title=${title//"$mark"/-}
+    done
+    title=${title//$'\xc2\xa0'/ }
+    for mark in $'\xe2\x80\x8e' $'\xe2\x80\x8f'; do title=${title//"$mark"/}; done
+    title=${title##*-}
+    title=${title##*: }
+    read -ra word <<< "$title"
+    title="${word[*]}"
+    case "${word[1]}" in "מיד"|"מייד") title="${word[0]} ${word[*]:2}" ;; esac
+    case "$title" in
+        "היכנסו למרחב המוגן"|"היכנסו למרחב מוגן"|"היכנסו למבנה"|"הסתגרו במבנה") return 0 ;;
+        "היכנסו למרחב המוגן"[\ .,\!]*|"היכנסו למרחב מוגן"[\ .,\!]*|\
+        "היכנסו למבנה"[\ .,\!]*|"הסתגרו במבנה"[\ .,\!]*) return 0 ;;
+    esac
+    return 1
+}
+
 # Live cat is the matrix ID, not the category ID used by the history API.
 # 14 is our legacy pre-alert state. Never persist a live 13 verbatim in cat:
 # older clients would render it as a green all-clear instead of a red warning.
@@ -110,6 +138,7 @@ handle_alert() {
                 return
             fi
             sound=pre_alert
+            if is_enter_title "$title"; then sound=enter; fi
             # Reserve pre-alert wording for announcements of alerts to come.
             # Other flashes carry their own instructions, even in compact mode.
             case "$title" in
@@ -141,7 +170,7 @@ handle_alert() {
     if [[ -n "$sound" ]] && cities_match_filter "$cities" "$cities_en"; then
         case "$sound" in
             pre_alert) play_sound pre_alert "$SOUND_DIR/early.m4a" "$id" ;;
-            missile|category2|uav|infiltration) play_sound "$sound" "$SOUND_DIR/go.m4a" "$id" ;;
+            missile|category2|uav|infiltration|enter) play_sound "$sound" "$SOUND_DIR/go.m4a" "$id" ;;
         esac
     fi
 }
@@ -208,7 +237,7 @@ play_sound() {
     # Each urgent type has its own 60s cooldown. Pre-alerts keep 120s.
     local cooldown
     case "$sound_class" in
-        missile|category2|uav|infiltration) cooldown="${RED_ALERT_SOUND_COOLDOWN_MISSILE:-60}" ;;
+        missile|category2|uav|infiltration|enter) cooldown="${RED_ALERT_SOUND_COOLDOWN_MISSILE:-60}" ;;
         pre_alert) cooldown="${RED_ALERT_SOUND_COOLDOWN_PRE:-120}" ;;
         *)         cooldown="${RED_ALERT_SOUND_COOLDOWN:-60}" ;;
     esac
@@ -452,6 +481,7 @@ PGREP_MISS_THRESHOLD=3
 # Log transitions only. Keep polling at the normal cadence through outages.
 feed_failed=false
 status_write_failed=false
+skipped_entries=$'\n'
 
 # Touch heartbeat on startup to prevent immediate exit from stale file
 touch "$HEARTBEAT_FILE" 2>/dev/null
@@ -541,7 +571,12 @@ while true; do
             printf '%s' "$row" | jq -r '[.id, .cat, .title, (.data | tojson)] | join("\u001f")'
         )
         if [[ -z "$cat_val" ]]; then
-            log "Skipped entry without category or city: title=$title id=$alert_id"
+            # The feed repeats an entry at every poll. Log it once.
+            if [[ "$skipped_entries" != *$'\n'"$alert_id $title"$'\n'* ]]; then
+                log "Skipped entry without category or city: title=$title id=$alert_id"
+                (( ${#skipped_entries} < 10000 )) || skipped_entries=$'\n'
+                skipped_entries+="$alert_id $title"$'\n'
+            fi
             continue
         fi
         handle_alert "$alert_id" "$cat_val" "$title" "$cities" "$now"

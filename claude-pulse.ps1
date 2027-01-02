@@ -1,4 +1,4 @@
-﻿# claude-pulse.ps1 v3.8.0: Real-time token usage for Claude Code status line (Windows)
+﻿# claude-pulse.ps1 v3.8.1: Real-time token usage for Claude Code status line (Windows)
 # Uses billing API (transcript) for accurate FULL context usage
 # Falls back to native context_window when transcript unavailable
 # Displays current model name and AI-generated conversation names
@@ -393,8 +393,15 @@ if ($context_limit -ge 1000000 -and $context_limit % 1000000 -eq 0) {
 # This matches what /context shows
 if ($data.transcript_path -and (Test-Path $data.transcript_path)) {
     $session_id = $data.session_id
-    $lines = Get-Content $data.transcript_path | ForEach-Object { $_ | ConvertFrom-Json }
-    $usage = $lines | Where-Object { $_.sessionId -eq $session_id -and $_.message.usage } | Select-Object -Last 1
+    # Read from the end and stop at the newest match. A long session has a
+    # transcript of many megabytes, and this can run every few seconds.
+    $usage = $null
+    $lines = @(Get-Content $data.transcript_path -ReadCount 0 | ForEach-Object { $_ })
+    for ($i = $lines.Count - 1; $i -ge 0 -and -not $usage; $i--) {
+        if (-not $lines[$i].Contains('"usage"')) { continue }
+        try { $entry = $lines[$i] | ConvertFrom-Json } catch { continue }
+        if ($entry.sessionId -eq $session_id -and $entry.message.usage) { $usage = $entry }
+    }
     if ($usage) {
         $u = $usage.message.usage
         # Start with a numeric zero so absent token counts contribute zero on PowerShell 5.1 too.
@@ -551,16 +558,14 @@ if ($data.session_name) {
         # Generate name if not cached
         if (-not $conv_name) {
             $prompt = "Generate a 2-3 word short name for this conversation topic. Reply with ONLY the short name, nothing else: $summary"
-            $conv_name = Get-ConversationName -Prompt $prompt
-
-            # Fallback: first 3 words
-            if (-not $conv_name) {
-                $words = $summary -split '\s+' | Select-Object -First 3
-                $conv_name = $words -join ' '
-            }
+            # Fallback: first 3 words. Save it before asking an API, so that a
+            # cancelled run does not send the same paid request again.
+            $fallback_name = ($summary -split '\s+' | Select-Object -First 3) -join ' '
 
             # Cache the result atomically (only if valid)
-            if ($conv_name -and $conv_name -ne "null") {
+            foreach ($step in 'fallback', 'api') {
+                $conv_name = if ($step -eq 'fallback') { $fallback_name } else { Get-ConversationName -Prompt $prompt }
+                if (-not $conv_name -or $conv_name -eq "null") { $conv_name = $fallback_name; continue }
                 if (-not (Test-Path $cache_dir)) {
                     New-Item -ItemType Directory -Path $cache_dir -Force | Out-Null
                     $acl = Get-Acl $cache_dir
@@ -600,7 +605,7 @@ $diff_segment = ""
 $is_git_repo = $false
 try { $is_git_repo = (git -C $cwd rev-parse --is-inside-work-tree 2>$null) -eq "true" } catch {}
 if ($is_git_repo -and -not $env:CLAUDE_PULSE_HIDE_DIFF) {
-    $diff_stat = & { $env:LC_ALL = "C"; git -C $cwd diff HEAD --shortstat 2>$null }
+    $diff_stat = & { $env:LC_ALL = "C"; git -C $cwd -c diff.autoRefreshIndex=false diff HEAD --shortstat 2>$null }
     if ($diff_stat) {
         $df = 0; $di = 0; $dd = 0
         if ($diff_stat -match '(\d+) file') { $df = [int]$Matches[1] }
@@ -686,10 +691,183 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
         # Consider the nested pre-alert only after checking all active warnings.
         $nestedPre = $alert_data.pre_alert
         $alerts = @($alert_data) + @($alert_data.concurrent) + @($nestedPre)
+        # "Move near a protected space" is yellow. Every other instruction is red,
+        # so compare the whole title. SYNC: is_move_near_title in claude-pulse
+        $moveNear = '^(התקרבו למרחב ה?מוגן|איום מ[א-ת]+( [א-ת]+)? - התקרבו למרחב ה?מוגן)\z'
+        $beInside = 'היכנסו|המשך שהייה במרחב|לשהות במרחב|שהו במרחב|אין לצאת מהמרחב|במבנה'
+        # The status line is English only. One fixed text for each official title.
+        # Hebrew|English|kind: "threat" and "do" may be joined as "<threat> - <do>",
+        # "place" only names the threat. SYNC: ALERT_TITLES in claude-pulse
+        $alertTitles = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+        foreach ($line in @'
+ירי רקטות וטילים|Rocket and missile fire|threat
+חדירת כלי טיס עוין|Hostile aircraft intrusion|threat
+כלי טיס עוין|Hostile aircraft intrusion|threat
+חדירת מחבלים|Terrorist infiltration|threat
+אירוע חדירת מחבלים|Terrorist infiltration event|threat
+רעידת אדמה|Earthquake|threat
+צונמי|Tsunami|threat
+חשש לצונמי|Fear of tsunami|threat
+אירוע צונמי|Tsunami event|threat
+אירוע רדיולוגי|Radiological event|threat
+אירוע חומרים מסוכנים|Hazardous materials event|threat
+חומרים מסוכנים|Hazardous materials|threat
+סכנת פיצוץ והדף חזק|Danger of explosion and strong blast|threat
+ירי בלתי קונבנציונלי|Non-conventional fire|threat
+תרגיל ירי רקטות וטילים|Rocket and missile fire drill|threat
+תרגיל חדירת כלי טיס עוין|Hostile aircraft intrusion drill|threat
+תרגיל רעידת אדמה|Earthquake drill|threat
+תרגיל צונמי|Tsunami drill|threat
+תרגיל חומרים מסוכנים|Hazardous materials drill|threat
+תרגיל חדירת מחבלים|Terrorist infiltration drill|threat
+היכנסו למרחב המוגן|Enter the protected space|do
+היכנסו למרחב מוגן|Enter a protected space|do
+היכנסו מיד למרחב המוגן|Enter the protected space now|do
+היכנסו מיד למרחב מוגן|Enter a protected space now|do
+היכנסו למבנה|Enter a building|do
+הסתגרו במבנה|Seclude indoors|do
+הסתגרו מיד במבנה|Seclude indoors immediately|do
+המשך הסתגרות במבנה|Stay shut inside the building|do
+המשך שהייה במבנה|Stay inside the building|do
+המשך שהייה במרחב המוגן|Stay in the protected space|do
+יש להמשיך לשהות במרחב המוגן|Stay in the protected space|do
+שהו במרחב המוגן|Stay in the protected space|do
+יש לשהות במרחב מוגן|Stay in a protected space|do
+אין לצאת מהמרחב המוגן|Do not leave the protected space|do
+המשיכו לשהות בסמיכות למרחב המוגן|Stay near the protected space|do
+המשך שהייה בסמוך למרחב המוגן|Stay near the protected space|do
+יש לשהות בסמיכות למרחב המוגן|Stay near the protected space|do
+שהו בסמוך למרחב המוגן|Stay near the protected space|do
+שהו בסמוך למרחב מוגן|Stay near a protected space|do
+שהייה בסמיכות למרחב מוגן|Stay near a protected space|do
+יציאה ממרחב מוגן ושהייה בסמוך|You may leave the protected space but must stay near it|do
+התקרבו למרחב המוגן|Move near the protected space|do
+התקרבו למרחב מוגן|Move near a protected space|do
+צאו לשטח פתוח|Go out to an open area|do
+הישארו בשטח פתוח|Stay in an open area|do
+התרחקו מיד מחוף הים|Move away from the beach now|do
+התרחקו מחוף הים|Move away from the beach|do
+הישארו הרחק מחוף הים|Stay far from the seashore|do
+אין לשוב לחופי הים|Do not return to the beaches|do
+הישמעו להנחיות פיקוד העורף|Follow the Home Front Command instructions|do
+יש להישמע להנחיות פיקוד העורף|Follow the Home Front Command instructions|do
+לבנון|Lebanon|place
+סוריה|Syria|place
+איראן|Iran|place
+עיראק|Iraq|place
+תימן|Yemen|place
+עזה|Gaza|place
+רצועת עזה|the Gaza Strip|place
+אירוע במרחב המרכז למחקר גרעיני - היכנסו למבנה|Event in the Soreq nuclear research center area: enter a building|title
+אירוע במרחב הקרייה למחקר גרעיני - היכנסו למבנה|Event in the Negev nuclear research center area: enter a building|title
+אירוע רדיולוגי - הסתגרו במבנה|Radiological event: seclude indoors immediately|title
+אירוע רדיולוגי - הסתגרו במבנה!|Radiological event: seclude indoors immediately|title
+בדקות הקרובות צפויות להתקבל התרעות באזורים הבאים:|Alerts expected in the listed areas in the coming minutes|title
+בדקות הקרובות צפויות להתקבל התרעות באזורך|Alerts expected in your area in the coming minutes|title
+הגברת המוכנות|Increasing readiness|title
+הגברת מוכנות|Increasing readiness|title
+הגברת מוכנות:|Increasing readiness|title
+הנחיות בעקבות רעידת האדמה|Instructions following the earthquake|title
+פיקוד העורף מעדכן|Home Front Command update|title
+שיבושים במערך ההתרעה - יש לשהות במרחב מוגן|Alert system disruptions: stay in a protected space|title
+שיבושים במערך הצופרים - שהו במרחב המוגן|Siren system disruptions: stay in the protected space|title
+שיבושים בצופרי פיקוד העורף|Home Front Command siren disruptions|title
+שיבושים בצופרים|Siren disruptions|title
+אירוע במרכז למחקר גרעיני - אין הנחיות לציבור|Soreq nuclear research center event: no instructions for the public|title
+אירוע במרכז למחקר גרעיני בשורק - ניתן לצאת ממבנים|Soreq nuclear research center event: you may leave buildings|title
+אירוע בקריה למחקר גרעיני - אין הנחיות לציבור|Negev nuclear research center event: no instructions for the public|title
+אירוע בקריה למחקר גרעיני - ניתן לחזור לבתים|Negev nuclear research center event: you may return home|title
+אירוע בקריה למחקר גרעיני בנגב - ניתן לצאת ממבנים|Negev nuclear research center event: you may leave buildings|title
+אירוע חדירת מחבלים הסתיים|Terrorist infiltration event over|title
+אירוע חומרים מסוכנים - הסכנה באזורכם חלפה|Hazardous materials event: the danger in your area has passed|title
+אירוע כלי טיס עוין הסתיים|Hostile aircraft event over|title
+בעקבות רעידת האדמה - הנחיות לחזרה למבנים|After the earthquake: instructions for returning to buildings|title
+האירוע הסתיים|Event over|title
+הוסר החשש לחדירת מחבלים|Terrorist infiltration no longer suspected|title
+הסרת אזהרת צונמי|Tsunami warning lifted|title
+הסתיים אירוע חדירת מחבלים - ניתן לצאת מהבתים|Terrorist infiltration event over: you may leave your homes|title
+הצופרים חזרו לפעול|The sirens are working again|title
+התרעה על צונמי - ניתן לחזור לשגרה|Tsunami alert: you may return to routine|title
+התרעה על רעידת אדמה - ניתן לחזור לשגרה|Earthquake alert: you may return to routine|title
+התרעת שווא על רעידת אדמה|False earthquake alert|title
+חדירת כלי טיס עוין - האירוע הסתיים|Hostile aircraft intrusion: event over|title
+חדירת מחבלים - החשש הוסר|Terrorist infiltration: no longer suspected|title
+חומרים מסוכנים - האירוע הסתיים|Hazardous materials: event over|title
+ירי רקטות וטילים - האירוע הסתיים|Rocket and missile fire: event over|title
+מערך הצופרים חזר לפעול|The siren system is working again|title
+ניתן לצאת מהמרחב המוגן|You may leave the protected space|title
+ניתן לצאת מהמרחב המוגן אך יש להישאר בקרבתו|You may leave the protected space but must stay near it|title
+סיום אירוע במרכז למחקר גרעיני בשורק|Soreq nuclear research center event over|title
+סיום אירוע בקרייה למחקר גרעיני בנגב|Negev nuclear research center event over|title
+סיום אירוע חומרים מסוכנים|Hazardous materials event over|title
+סיום אירוע סכנת פיצוץ והדף|Explosion and blast danger over|title
+סיום שהייה במרחב המוגן|End of stay in the protected space|title
+סיום שהייה בסמוך למרחב המוגן|End of stay near the protected space|title
+סיום שהייה בסמיכות למרחב המוגן|End of stay near the protected space|title
+סכנת פיצוץ והדף חזק - ניתן לצאת מהמרחב המוגן|Danger of explosion and strong blast: you may leave the protected space|title
+רעידת אדמה - הנחיות חזרה למבנים|Earthquake: instructions for returning to buildings|title
+שלילת סכנת חומרים מסוכנים|Hazardous materials danger ruled out|title
+התרעה מוקדמת|Preliminary guideline, check the app|title
+הודעה לציבור|Public announcement, check the app|title
+הודעה לציבור:|Public announcement, check the app|title
+'@ -split '\r?\n') {
+            $part = $line.Split('|')
+            $alertTitles[$part[0]] = @{ Text = $part[1]; Kind = $part[2] }
+        }
+        function Get-PulseAlertTitle($Title) {
+            # One spelling for the lookup only. Never drop a word.
+            $t = ([string]$Title) -replace '\p{Cc}|\u00A0', ' ' -replace '[\u200E\u200F]', '' -replace '[\u05BE\u2010-\u2015]', '-'
+            $t = $t.Replace('מייד', 'מיד').Replace('טייס', 'טיס').Replace('צונאמי', 'צונמי')
+            $t = ($t.Replace(' -', ' - ').Replace('- ', ' - ') -replace ' +', ' ').Trim()
+            if (-not $t) { return '' }
+            $entry = $null
+            if ($alertTitles.TryGetValue($t, [ref]$entry) -and $entry.Kind -ne 'place') { return $entry.Text }
+            $cut = $t.IndexOf(' - ', [StringComparison]::Ordinal)
+            if ($t -match $moveNear) {
+                if ($alertTitles.TryGetValue($t.Substring(6, $cut - 6), [ref]$entry) -and $entry.Kind -eq 'place') {
+                    return "Threat from $($entry.Text): move near a protected space"
+                }
+                return 'Threat alert: move near a protected space'
+            }
+            $act = $null
+            if ($cut -gt 0 -and $alertTitles.TryGetValue($t.Substring(0, $cut), [ref]$entry) -and $entry.Kind -eq 'threat' -and
+                $alertTitles.TryGetValue($t.Substring($cut + 3), [ref]$act) -and $act.Kind -eq 'do') {
+                return "$($entry.Text): $($act.Text.Substring(0, 1).ToLowerInvariant())$($act.Text.Substring(1))"
+            }
+            # An unknown title never disappears: it sends the reader to the app.
+            return 'Home Front Command alert, check the app'
+        }
+        # Yellow instructions wait until every red warning is known.
+        $nearAlerts = @()
+        $redCities = @()
+        function Format-PulseAlert($Background, $Icon, $Label, $Cities) {
+            # After a tab there can be the English filter that found the city. A city
+            # with a letter that is not Latin is counted, never shown and never dropped.
+            $latin = '^[\u0020-\u024F\u2010-\u2027]+\z'
+            $named = @(); $byFilter = @(); $rest = 0
+            foreach ($city in @($Cities | Where-Object { $_ })) {
+                $name, $filterName = $city -split "`t", 2
+                if ($name -match $latin) { $named += $name }
+                elseif ($filterName -and $filterName -match $latin) { $byFilter += $filterName }
+                else { $rest++ }
+            }
+            $named += @($byFilter | Select-Object -Unique | Where-Object { $named -cnotcontains $_ })
+            $shown = $named -join " · "
+            if ($named.Count -gt 3) {
+                $shown = "$($named.Count) cities · $($named[[math]::Floor($now / 2) % $named.Count])"
+            }
+            if ($rest) {
+                $plus = if ($shown) { ' · +' } else { '' }
+                $plural = if ($rest -eq 1) { '' } else { 's' }
+                $shown += "$plus$rest area$plural, check the app"
+            }
+            if ($shown) { $shown = " · $shown" }
+            return "$Background $Icon $Label$shown $reset"
+        }
         foreach ($alert_data in $alerts) {
             if (-not $alert_data) { continue }
             $isNestedPre = [Object]::ReferenceEquals($nestedPre, $alert_data)
-            if ($isNestedPre -and $alert_segment) { continue }
+            if ($isNestedPre -and ($alert_segment -or $nearAlerts)) { continue }
             $alert_cat = [string]$alert_data.cat
             $alert_last_seen = [long]$alert_data.last_seen_unix
 
@@ -705,6 +883,11 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
                     $alert_active = $age -le 60
                 }
             }
+
+            $isMoveNear = $alert_cat -in '10','14' -and ([string]$alert_data.title -replace '\p{Cc}', ' ').Trim() -match $moveNear
+            # 3.7.x saved it as an advance notice, which everyone sees. It is an
+            # instruction for the listed cities only.
+            if ($isMoveNear) { $alert_cat = '10' }
 
             if ($alert_active) {
                 # Get alert icon and label
@@ -724,7 +907,8 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
                     $alert_label = 'ALERT'
                 }
                 if ($alert_data.title -and ($alert_label -in 'ALERT','PRE-ALERT' -or $env:CLAUDE_PULSE_DENSITY -notin 'minimal','taboola')) {
-                    $alert_label += " · " + ($alert_data.title -replace '\p{Cc}', ' ')
+                    $title_en = Get-PulseAlertTitle $alert_data.title
+                    if ($title_en) { $alert_label += " · $title_en" }
                 }
 
                 # City name mapping (English → Hebrew)
@@ -754,7 +938,8 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
                 if ($env:RED_ALERT_MODE -eq "all" -or -not $env:RED_ALERT_CITIES) {
                     $filtered_cities = $all_cities
                 } else {
-                    $filters = $env:RED_ALERT_CITIES -split ',' | ForEach-Object { $_.Trim().ToLower() }
+                    # An empty name, as after a last comma, would match every city.
+                    $filters = @($env:RED_ALERT_CITIES -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
                     $filtered_cities = @()
                     $hebrew_cities = @($alert_data.cities -replace '\p{Cc}', ' ')
                     for ($i = 0; $i -lt $all_cities.Count; $i++) {
@@ -762,38 +947,43 @@ if ($env:RED_ALERT_CITIES -or $env:RED_ALERT_MODE) {
                         if (-not $city) { continue }
                         # A filter can name the city in either language.
                         $names = "$city`n$($hebrew_cities[$i])"
-                        foreach ($filter in $filters) {
+                        $found = ''
+                        foreach ($written in $filters) {
+                            $filter = $written.ToLower()
                             $hebrew = $city_map[$filter]
                             if ($hebrew -and $names -match [regex]::Escape($hebrew)) {
-                                $filtered_cities += $city; break
+                                $found = "$city`t$written"; break
                             }
-                            if ($names.ToLower() -match [regex]::Escape($filter)) {
-                                $filtered_cities += $city; break
-                            }
+                            if ($names.ToLower() -match [regex]::Escape($filter)) { $found = $city }
                         }
+                        if ($found) { $filtered_cities += $found }
                     }
                 }
 
                 # Build alert display
-                $red_bg = "${esc}[41;97m"
                 if ($filtered_cities.Count -gt 0 -or -not $all_cities -or ($alert_cat -eq "14" -and -not $isNestedPre)) {
+                    if ($isMoveNear) {
+                        $nearAlerts += @{ Title = (Get-PulseAlertTitle $alert_data.title); Cities = $filtered_cities }
+                        continue
+                    }
                     $separator = if ($alert_segment) { " · " } else { "`n" }
-                    if ($filtered_cities.Count -le 3) {
-                        $city_display = $filtered_cities -join " · "
-                        if ($city_display) {
-                            $alert_segment += "$separator${red_bg} ${alert_icon} ${alert_label} · ${city_display} ${reset}"
-                        } else {
-                            $alert_segment += "$separator${red_bg} ${alert_icon} ${alert_label} ${reset}"
-                        }
-                    } else {
-                        $cycle_index = [math]::Floor($now / 2) % $filtered_cities.Count
-                        $cycling_city = $filtered_cities[$cycle_index]
-                        $count = $filtered_cities.Count
-                        $alert_segment += "$separator${red_bg} ${alert_icon} ${alert_label} · ${count} cities · ${cycling_city} ${reset}"
+                    $alert_segment += $separator + (Format-PulseAlert "${esc}[41;97m" $alert_icon $alert_label $filtered_cities)
+                    # A threat, or an instruction to be inside, replaces "move near" for
+                    # its cities. A drill, a siren fault or an unknown title does not.
+                    if ($alert_cat -match '^([1-8]|13|infiltration)$' -or ($alert_cat -in '10','14' -and $alert_data.title -match $beInside)) {
+                        $redCities += $filtered_cities
                     }
                 }
             }
         } # end foreach alert
+        # The other cities keep the yellow line, and it comes back for all of them
+        # when the red one runs out.
+        foreach ($near in $nearAlerts) {
+            $left = @($near.Cities | Where-Object { $_ -and $redCities -cnotcontains $_ })
+            if (@($near.Cities | Where-Object { $_ }).Count -gt 0 -and $left.Count -eq 0) { continue }
+            $separator = if ($alert_segment) { " · " } else { "`n" }
+            $alert_segment += $separator + (Format-PulseAlert "${esc}[43;30m" "⚠️" $near.Title $left)
+        }
     }
 
     # Match the daemon's PID, timestamp and state, even if the previous
@@ -929,7 +1119,7 @@ if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
         }
         $dirtyExit = 0
         try {
-            git -C $cwd --no-optional-locks diff --quiet 2>$null
+            git -C $cwd -c diff.autoRefreshIndex=false diff --quiet 2>$null
             $dirtyExit = $LASTEXITCODE
         } catch { $dirtyExit = 0 }
         if ($dirtyExit -eq 1) {
@@ -937,7 +1127,7 @@ if ($env:CLAUDE_PULSE_DENSITY -eq 'taboola') {
         } elseif ($dirtyExit -eq 0) {
             $stagedExit = 0
             try {
-                git -C $cwd --no-optional-locks diff --cached --quiet 2>$null
+                git -C $cwd -c diff.autoRefreshIndex=false diff --cached --quiet 2>$null
                 $stagedExit = $LASTEXITCODE
             } catch { $stagedExit = 0 }
             if ($stagedExit -eq 1) { $segGit += " $tGrn+$tRst" }

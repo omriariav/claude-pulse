@@ -1,17 +1,33 @@
 # Release Notes
 
+## v3.8.1 - Clearer warnings, an urgent sound for “enter now” and updates that restart the alert daemon
+
+**Released:** January 2, 2027
+
+**To update:** run `/update-pulse` until it says v3.8.1, then open a new Claude Code session. On Linux, restart the daemon by hand. On Windows, copy `claude-pulse.ps1` by hand. In `notify` mode nothing is installed until you run `/update-pulse`.
+
+- **An update left the old alert daemon running.** The new one started only at the next session, so people who had updated could still get no alerts. On macOS the updater now restarts the daemon at once and checks that the new version runs. If that fails, the update stays and the next session tries again. Active warnings are kept. The updater of v3.8.0 installs v3.8.1, so this works from the update after this one. Linux still needs a restart by hand (#27).
+- **A misspelled city showed green and never an alert.** If a name in your city filter matches no official city, a yellow hint now names it: “Alerts: no known city matches "Metula"”. It needs the city list that the installer downloads. The Windows script has no such list and no hint.
+- **“Enter the protected space now” could be silent.** As a general message it played the soft sound, and an earlier “move near” could mute it for two minutes. An order to enter a protected space or a building now plays the same urgent sound as a missile alert, with its own cooldown. Your sound settings and city filter still apply. The Windows script plays no sounds.
+- **A quiet window could show an old sign.** Claude Code redraws the status line only on activity, and we did not set its redraw timer. A window without activity could keep a green sign and miss a new alert. New installs now redraw every 3 seconds. **If you already use claude-pulse, run `/update-pulse` once more after this update and say yes to the timer.** An update never changes your settings by itself. Until then a yellow sign, “Alerts can be old”, replaces green. It cannot see a `statusLine` that comes from `--settings` or from your organization's server. `CLAUDE_PULSE_HIDE_REFRESH_HINT=1` turns it off.
+- **Each redraw is lighter.** The token count reads a transcript from its end and stops at the newest usage entry. A redraw writes nothing to your git index, and gives up on a git diff that takes longer than a second. A cancelled redraw no longer repeats a name request to an AI service.
+- **“Move near a protected space” is now yellow.** v3.8.0 showed it in red, like “enter now”. Yellow still means act now: go close to a protected space. Red means a threat, or an instruction to enter or stay inside. Only this exact instruction changed colour. A real threat, or an order to be inside, replaces it for the same city. A drill or an unknown red message stands beside it. Its sound is the same as before.
+- **The status line is now English only.** Alert titles and some city names appeared in Hebrew. Each official title now has a fixed English text, for example “Rocket and missile fire: enter the protected space”. A title we do not know stays red and says “Home Front Command alert, check the app”. A city without an English name is counted: “1 area, check the app”. The original Hebrew is in the official app and in the daemon log. City filters work as before, in both languages.
+- **Windows: a stray comma matched every city.** `claude-pulse.ps1` now ignores empty names in `RED_ALERT_CITIES`, as the Bash version does.
+- The daemon log names a skipped feed entry once, not at every poll.
+
 ## v3.8.0 - Restore Red Alert polling and correct warning types
 
 **Released:** January 2, 2027
 
 **Red Alert users must update.** Since the feed moved, v3.7.1 and older receive no alerts. We do not know the exact date the outage began. The old green sign only checked whether the daemon was running.
 
-**After the automatic update, start a new Claude Code session on macOS.** The old daemon can keep running until the next session. On Linux, restart the daemon manually. When no warning is showing, check for 🟢 Alerts daemon ON. Green confirms a successful feed read in the past 30 seconds. It does not mean the area is safe.
+**Run `/update-pulse` until it says the new version, then open a new Claude Code session.** We first wrote that one new session is enough. It was not: the first session only installed the update, and the new daemon started with the one after it. On Linux, restart the daemon by hand. In `notify` mode nothing is installed until you run `/update-pulse`. When no warning is showing, check for 🟢 Alerts daemon ON. Green means that the feed was read in the 30 seconds before the last redraw. Without `refreshInterval` in your settings, that redraw can be old: see v3.8.1. Green does not mean the area is safe.
 
 Keep using the official Home Front Command app and sirens. The status line is a helper and its daemon stops after Claude Code closes.
 
 - Poll the current `Alerts.json` address and follow HTTPS redirects only on `www.oref.org.il`. A quiet response counts as a good read. Failed reads retry at the usual interval. The status line shows when the feed is starting, stale or in test mode.
-- **Live category 13 means infiltration.** Older versions could show it as “ALL CLEAR”. No category number stands for “all clear”. A known ending title is not shown as a new warning, and it does not remove an earlier one: each warning stays until its own display time runs out. Both status lines now recognize infiltration even in state saved by an older daemon.
+- **Live category 13 means infiltration.** Older versions could show it as “ALL CLEAR”. None of the category numbers means “all clear”. A known ending title is not shown as a new warning, and it does not remove an earlier one: each warning stays until its own display time runs out. Both status lines now recognize infiltration even in state saved by an older daemon.
 - Correct the labels for radiological hazards, tsunamis, hazardous materials and drills. Category 2, unknown types and alerts that name a city but have no number show a general warning with the original title. Category 10 distinguishes advance notices, current instructions and verified endings.
 - Keep overlapping warnings visible for the affected cities. Each urgent threat type has its own sound cooldown. Infiltration uses the same urgent sound as missiles.
 - **City filters: no delay for large alerts.** With a city filter, an alert for 1500 cities could take 8 seconds or more to appear. It now takes well under a second.

@@ -26,18 +26,17 @@ setup_mock_state "1" '["תל אביב - מרכז העיר","רמת גן - מער
 output=$(run_pulse)
 assert_contains "$output" "🚀" "active alert shows rocket emoji"
 assert_contains "$output" "MISSILES" "active alert shows MISSILES label"
-assert_contains "$output" "תל אביב" "active alert shows Tel Aviv"
-assert_contains "$output" "רמת גן" "active alert shows Ramat Gan"
+assert_contains "$output" "MISSILES · Rocket and missile fire · 2 areas, check the app" "cities without an English name are counted"
 
 # Legacy state can contain raw terminal controls in either city list.
 cat > "$RED_ALERT_STATE_FILE" <<EOF
 {"cat":"1","cities_en":["Haifa\u001b[2KWest"],"last_seen_unix":$(date +%s),
- "concurrent":[{"cat":"6","cities":["חיפה\u001b[2KEast"],"display_until_unix":$(($(date +%s)+120))}]}
+ "concurrent":[{"cat":"6","cities":["Acre\u001b[2KEast"],"display_until_unix":$(($(date +%s)+120))}]}
 EOF
 for density in minimal regular heavy taboola; do
     output=$(run_pulse "" "$density")
     assert_contains "$output" "Haifa [2KWest" "$density cleans English city"
-    assert_contains "$output" "חיפה [2KEast" "$density cleans fallback city"
+    assert_contains "$output" "Acre [2KEast" "$density cleans fallback city"
     assert_not_contains "$output" $'\033[2K' "$density removes city escape"
 done
 
@@ -50,7 +49,7 @@ for list in cities cities_en; do
 {"cat":"1","last_seen_unix":0,"pre_alert":{"cat":"14","title":"Fixture notice","$list":["Haifa\u001b[2K\u009b1mWest\nBay"],"display_until_unix":$((now+120))}}
 EOF
         output=$(run_pulse "" "$density")
-        assert_contains "$output" "Fixture notice · Haifa [2K 1mWest Bay"$'\033' "$density nested $list cleaned"
+        assert_contains "$output" "$UNKNOWN_TITLE · Haifa [2K 1mWest Bay"$'\033' "$density nested $list cleaned"
         cat > "$RED_ALERT_STATE_FILE" <<EOF
 {"cat":"1","$list":["Haifa\u001b[2KWest\nBay"],"first_seen_unix":$((now-100)),"display_until_unix":$((now-1))}
 EOF
@@ -134,14 +133,13 @@ export RED_ALERT_CITIES="Tel Aviv"
 export RED_ALERT_MODE="all"
 setup_mock_state "1" '["תל אביב - מרכז העיר","חיפה - כרמל"]'
 output=$(run_pulse)
-assert_contains "$output" "תל אביב" "mode all: Tel Aviv shown"
-assert_contains "$output" "חיפה" "mode all: Haifa also shown"
+assert_contains "$output" "· 2 areas, check the app" "mode all: both cities counted"
 
 # test_many_cities: >3 cities shows count
 export RED_ALERT_MODE="all"
 setup_mock_state "1" '["תל אביב","רמת גן","חיפה","אשדוד","אשקלון"]'
 output=$(run_pulse)
-assert_contains "$output" "5 cities" "many cities: shows count"
+assert_contains "$output" "5 areas, check the app" "many cities: shows count"
 
 # test_alert_categories: each category shows correct icon
 for pair in \
@@ -214,11 +212,11 @@ cat > "$RED_ALERT_STATE_FILE" <<EOF
 {"cat":"1","cities":["Haifa"],"last_seen_unix":$now,"pre_alert":{"cat":"14","title":"Fixture notice","cities":[],"last_seen_unix":$now,"display_until_unix":$((now+120))}}
 EOF
 output=$(run_pulse)
-assert_contains "$output" "Fixture notice" "unscoped pre-alert survives filtered main"
+assert_contains "$output" "$UNKNOWN_TITLE" "unscoped pre-alert survives filtered main"
 assert_not_contains "$output" "🟢" "unscoped pre-alert cannot look healthy"
 output=$(RED_ALERT_CITIES=Haifa run_pulse)
 assert_contains "$output" "MISSILES" "matching active alert still wins"
-assert_not_contains "$output" "Fixture notice" "lower-priority pre-alert hidden"
+assert_not_contains "$output" "$UNKNOWN_TITLE" "lower-priority pre-alert hidden"
 
 # Old daemons marked 13 as cleared and set its display deadline to zero.
 now=$(date +%s)
@@ -237,7 +235,7 @@ assert_contains "$output" "Alerts feed stale" "feed warning alongside legacy 13"
 assert_contains "$output" "INFILTRATION" "outage must not suppress cached infiltration"
 assert_contains "$output" "[41;97m" "cached infiltration remains red"
 setup_mock_daemon
-assert_contains "$output" "חדירת מחבלים" "heavy: includes original title"
+assert_contains "$output" "Terrorist infiltration: enter the protected space now" "heavy: includes the title"
 setup_mock_state "13" '["חיפה"]'
 assert_not_contains "$(run_pulse)" "INFILTRATION" "13 respects the city filter"
 

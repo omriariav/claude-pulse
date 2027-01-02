@@ -94,10 +94,10 @@ for d in minimal regular heavy taboola; do
 done
 
 # --- an alert banner is never split, though it contains heavy's separator -------------------------------------------------------------
-setup_mock_state "1" '["תל אביב - מרכז העיר","רמת גן - מערב"]'
+setup_mock_state "1" '["Tel Aviv - City Center","Ramat Gan - West"]'
 for d in minimal regular heavy taboola; do
     out=$(run_w "$d" 47 RED_ALERT_MODE=all | strip)
-    assert_contains "$out" "MISSILES · תל אביב - מרכז העיר · רמת גן - מערב" "wrap: the alert banner stays whole on one row in $d"
+    assert_contains "$out" "Tel Aviv - City Center · Ramat Gan - West" "wrap: the alert banner stays whole on one row in $d"
     assert_equals "$(printf '%s\n' "$out" | grep -c 'MISSILES')" "1" "wrap: the alert banner appears once in $d"
 done
 rm -f "$RED_ALERT_STATE_FILE"

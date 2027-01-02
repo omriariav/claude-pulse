@@ -14,6 +14,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 FEED = "/warningMessages/alert/Alerts.json"
 ALERT = b'\xef\xbb\xbf{"id":"42","cat":"1","title":"test","data":["Test City"]}\r\n'
+UNKNOWN = "Home Front Command alert, check the app"
 QUIET = b"\xef\xbb\xbf\r\n"
 
 
@@ -163,9 +164,9 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
         poll(200, json.dumps(dict(unknown, title="האירוע הסתיים")).encode())
         assert not state.exists()
         poll(200, json.dumps(dict(unknown, data=[])).encode())
-        assert "Warning 100%" in render() and "🟢" not in render()
+        assert f"ALERT · {UNKNOWN}" in render() and "🟢" not in render()
         poll(200, json.dumps(unknown).encode())
-        assert "Warning 100%" in render()
+        assert f"ALERT · {UNKNOWN} · Test City" in render()
         log = (tmp / "red_alert_daemon.log").read_text()
         assert log.count("Unknown category: 90 title=Warning 100%") == 2
         assert "ALERT cat=90" not in log
@@ -182,25 +183,31 @@ exec "{curl}" -q --noproxy '*' --connect-to ::127.0.0.1:{server.server_port} --c
                 assert log_file.read_text().count("Unknown category: unknown title=Fixture notice") == seen + 1
                 for density in ("minimal", "regular", "heavy", "taboola"):
                     line = render(density, RED_ALERT_MODE="", RED_ALERT_CITIES="Haifa")
-                    assert "ALERT · Fixture notice · Haifa" in line and "MISSILES" not in line, line
+                    assert f"ALERT · {UNKNOWN} · Haifa" in line and "MISSILES" not in line, line
                     assert "🟢" not in line and "stale" not in line, line
                 line = render(RED_ALERT_MODE="", RED_ALERT_CITIES="Tel Aviv")
-                assert "Fixture notice" not in line and ("MISSILES" in line) == (body is not lost), line
+                assert "ALERT ·" not in line and ("MISSILES" in line) == (body is not lost), line
         # Different titles are different warnings, each with its own cities.
         state.unlink()
         poll(200, json.dumps([dict(title="First", data=["Haifa"]), dict(title="Second", data=["Eilat"]),
                               dict(title="No place"), dict(data=["Acre"])]).encode())
-        for city, title in (("Haifa", "First · Haifa"), ("Eilat", "Second · Eilat"), ("Acre", "ALERT · Acre")):
+        for city, title in (("Haifa", f"{UNKNOWN} · Haifa"), ("Eilat", f"{UNKNOWN} · Eilat"), ("Acre", "ALERT · Acre")):
             line = render("minimal", RED_ALERT_MODE="", RED_ALERT_CITIES=city)
             assert title in line and "No place" not in line, line
         log = (tmp / "red_alert_daemon.log").read_text()
         assert log.count("Skipped entry without category or city: title=No place") == 1
         assert "Not Found" not in log
+        # The feed repeats an entry for a while. Log each one once.
+        for title in ("No place", "Other notice", "No place", "Other notice"):
+            poll(200, json.dumps([dict(title=title), dict(data=["Acre"])]).encode())
+        log = (tmp / "red_alert_daemon.log").read_text()
+        for title in ("No place", "Other notice"):
+            assert log.count(f"Skipped entry without category or city: title={title}") == 1, title
         # With a number, a warning without cities still reaches everyone.
         state.unlink()
         poll(200, json.dumps([dict(title="No place"), dict(cat=90, title="Everywhere")]).encode())
         line = render(RED_ALERT_MODE="", RED_ALERT_CITIES="Haifa")
-        assert "ALERT · Everywhere" in line and "No place" not in line, line
+        assert f"ALERT · {UNKNOWN}" in line and "No place" not in line, line
         # An ending without a number shows nothing and leaves the others alone.
         ended = dict(title="האירוע הסתיים", data=["Tel Aviv"])
         for body, label in ((ended, None), ([ended], None), ([missile, ended], "MISSILES")):
