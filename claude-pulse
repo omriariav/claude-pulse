@@ -582,16 +582,61 @@ evaluate_alert() {
     echo "expired"
 }
 
-# Filter alert cities based on RED_ALERT_CITIES config
+# Read RED_ALERT_CITIES once per run, not once per city. A large alert can name
+# 1500 cities, and the next redraw can cancel a statusline that is too slow.
 # SYNC: keep in sync with red-alert-daemon.sh:cities_match_filter()
+# Sets city_terms: two lines per filter, its lower-case text and the Hebrew name.
+prepare_city_terms() {
+    local filter hebrew city_filters
+    city_terms=""
+    IFS=',' read -ra city_filters <<< "$RED_ALERT_CITIES"
+    for filter in "${city_filters[@]}"; do
+        filter=$(echo "$filter" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+        [[ -z "$filter" ]] && continue
+        # Map English filter to Hebrew for cross-language matching
+        hebrew=""
+        case "$filter" in
+            "tel aviv") hebrew="תל אביב" ;;
+            "ramat gan") hebrew="רמת גן" ;;
+            "jerusalem") hebrew="ירושלים" ;;
+            "haifa") hebrew="חיפה" ;;
+            "beer sheva"|"beersheba"|"beersheva") hebrew="באר שבע" ;;
+            "ashdod") hebrew="אשדוד" ;;
+            "ashkelon") hebrew="אשקלון" ;;
+            "netanya") hebrew="נתניה" ;;
+            "herzliya") hebrew="הרצליה" ;;
+            "petah tikva") hebrew="פתח תקווה" ;;
+            "rishon lezion") hebrew="ראשון לציון" ;;
+            "holon") hebrew="חולון" ;;
+            "bat yam") hebrew="בת ים" ;;
+            "bnei brak") hebrew="בני ברק" ;;
+            "rehovot") hebrew="רחובות" ;;
+            "kfar saba") hebrew="כפר סבא" ;;
+            "ra'anana"|"raanana") hebrew="רעננה" ;;
+            "modiin") hebrew="מודיעין" ;;
+            "eilat") hebrew="אילת" ;;
+            "nazareth") hebrew="נצרת" ;;
+            "acre"|"akko") hebrew="עכו" ;;
+            "tiberias") hebrew="טבריה" ;;
+            "sderot") hebrew="שדרות" ;;
+            "kiryat shmona") hebrew="קריית שמונה" ;;
+            "nahariya") hebrew="נהריה" ;;
+            "lod") hebrew="לוד" ;;
+            "ramla") hebrew="רמלה" ;;
+            "givatayim") hebrew="גבעתיים" ;;
+            "hod hasharon") hebrew="הוד השרון" ;;
+        esac
+        city_terms+="${filter}"$'\n'"${hebrew}"$'\n'
+    done
+}
+
+# Filter alert cities based on RED_ALERT_CITIES config
 # Args: $1=cities_en (newline-sep), $2=cities_he (newline-sep)
-# Reads: RED_ALERT_MODE, RED_ALERT_CITIES globals
+# Reads: RED_ALERT_MODE, RED_ALERT_CITIES, city_terms globals
 # Outputs: filtered city list on stdout
 filter_alert_cities() {
-    local all_cities_en="$1"
-    local all_cities_he="$2"
-    local all_cities
-    if [[ -n "$all_cities_en" ]]; then all_cities="$all_cities_en"; else all_cities="$all_cities_he"; fi
+    # If cities_en is missing, Hebrew cities are both display and match source
+    local all_cities="${1:-$2}"
 
     # No filtering if mode=all or no filter set
     if [[ "$RED_ALERT_MODE" == "all" ]] || [[ -z "$RED_ALERT_CITIES" ]]; then
@@ -599,74 +644,28 @@ filter_alert_cities() {
         return
     fi
 
-    local filtered=""
-    local city_filters
-    IFS=',' read -ra city_filters <<< "$RED_ALERT_CITIES"
-    local city_en_arr=() city_he_arr=()
-    while IFS= read -r c; do [[ -n "$c" ]] && city_en_arr+=("$c"); done <<< "$all_cities_en"
-    while IFS= read -r c; do [[ -n "$c" ]] && city_he_arr+=("$c"); done <<< "$all_cities_he"
-    # Fallback: if cities_en is missing, iterate Hebrew cities as both display and match source
-    if [[ ${#city_en_arr[@]} -eq 0 ]] && [[ ${#city_he_arr[@]} -gt 0 ]]; then
-        city_en_arr=("${city_he_arr[@]}")
-    fi
-
-    local i city city_he filter hebrew city_lower
-    for i in "${!city_en_arr[@]}"; do
-        city="${city_en_arr[$i]}"
-        city_he="${city_he_arr[$i]:-}"
-        [[ -z "$city" ]] && continue
-        for filter in "${city_filters[@]}"; do
-            filter=$(echo "$filter" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
-            [[ -z "$filter" ]] && continue
-            # Map English filter to Hebrew for cross-language matching
-            hebrew=""
-            case "$filter" in
-                "tel aviv") hebrew="תל אביב" ;;
-                "ramat gan") hebrew="רמת גן" ;;
-                "jerusalem") hebrew="ירושלים" ;;
-                "haifa") hebrew="חיפה" ;;
-                "beer sheva"|"beersheba"|"beersheva") hebrew="באר שבע" ;;
-                "ashdod") hebrew="אשדוד" ;;
-                "ashkelon") hebrew="אשקלון" ;;
-                "netanya") hebrew="נתניה" ;;
-                "herzliya") hebrew="הרצליה" ;;
-                "petah tikva") hebrew="פתח תקווה" ;;
-                "rishon lezion") hebrew="ראשון לציון" ;;
-                "holon") hebrew="חולון" ;;
-                "bat yam") hebrew="בת ים" ;;
-                "bnei brak") hebrew="בני ברק" ;;
-                "rehovot") hebrew="רחובות" ;;
-                "kfar saba") hebrew="כפר סבא" ;;
-                "ra'anana"|"raanana") hebrew="רעננה" ;;
-                "modiin") hebrew="מודיעין" ;;
-                "eilat") hebrew="אילת" ;;
-                "nazareth") hebrew="נצרת" ;;
-                "acre"|"akko") hebrew="עכו" ;;
-                "tiberias") hebrew="טבריה" ;;
-                "sderot") hebrew="שדרות" ;;
-                "kiryat shmona") hebrew="קריית שמונה" ;;
-                "nahariya") hebrew="נהריה" ;;
-                "lod") hebrew="לוד" ;;
-                "ramla") hebrew="רמלה" ;;
-                "givatayim") hebrew="גבעתיים" ;;
-                "hod hasharon") hebrew="הוד השרון" ;;
-            esac
-            # Check Hebrew mapped match
-            if [[ -n "$hebrew" ]] && [[ -n "$city_he" ]] && [[ "$city_he" == *"$hebrew"* ]]; then
-                filtered="${filtered}${city}"$'\n'; break
-            fi
-            # Check Hebrew filter directly
-            if [[ -n "$city_he" ]] && [[ "$city_he" == *"$filter"* ]]; then
-                filtered="${filtered}${city}"$'\n'; break
-            fi
-            # Fuzzy English match
-            city_lower=$(echo "$city" | tr '[:upper:]' '[:lower:]')
-            if [[ "$city_lower" == *"$filter"* ]] || [[ "$city" == *"$filter"* ]]; then
-                filtered="${filtered}${city}"$'\n'; break
-            fi
-        done
-    done
-    echo "$filtered" | sed '/^$/d'
+    # One awk pass over three lists, split by a control character that cleaned
+    # names cannot contain: names to show, the same in lower case, Hebrew names.
+    # Terms come from the environment and index() is literal, so no name or
+    # filter can act as a pattern or as code. Bytes (C locale) keep UTF-8 whole.
+    {
+        printf '%s\n\036\n' "$all_cities"
+        printf '%s\n' "$all_cities" | tr '[:upper:]' '[:lower:]'
+        printf '\036\n%s\n' "$2"
+    } | CITY_TERMS="$city_terms" LC_ALL=C awk '
+        $0 == "\036" { part++; next }
+        $0 == "" { next }
+        part == 0 { city[++cities] = $0; next }
+        part == 1 { lower[++lowers] = $0; next }
+        { hebrew[++hebrews] = $0 }
+        END {
+            n = split(ENVIRON["CITY_TERMS"], term, "\n")
+            for (i = 1; i <= cities; i++)
+                for (t = 1; t < n; t += 2)
+                    if ((term[t+1] != "" && index(hebrew[i], term[t+1])) ||
+                        index(hebrew[i], term[t]) || index(lower[i], term[t]) ||
+                        index(city[i], term[t])) { print city[i]; break }
+        }'
 }
 
 # Get icon and label for alert category
@@ -900,20 +899,24 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
         # Older daemons stored names as received. Clean them like the daemon
         # does now, so each stays on one line without terminal controls.
         _clean_city='tostring | gsub("[[:cntrl:]]"; " ") | gsub("^\\s+|\\s+$"; "")'
+        [[ "$RED_ALERT_MODE" == "all" ]] || prepare_city_terms
         # Evaluate overlapping threats independently, including their own cities.
+        # Bash reads a pipe byte by byte, which is slow for a large alert, so use
+        # here-strings for whole rows. An empty one still gives one empty line.
         while IFS= read -r alert_data; do
+            [[ -n "$alert_data" ]] || continue
             previous_segment="$alert_segment"
             alert_segment=""
 
             # Extract all main alert fields in one jq call
             IFS=$'\x1f' read -r main_cat main_last_seen main_cleared main_first_seen \
-                main_display_until main_alert_id _pre_alert_json < <(
+                main_display_until main_alert_id _pre_alert_json <<< "$(
                 echo "$alert_data" | jq -j '[
                     .cat // "", .last_seen_unix // 0, .cleared_unix // 0,
                     .first_seen_unix // 0, .display_until_unix // 0,
                     .alert_id // "", (.pre_alert // null | tostring)
                 ] | join("\u001f")' 2>/dev/null
-            )
+            )"
 
             # Evaluate main alert state
             main_state=$(evaluate_alert "$main_cat" "$main_display_until" "$main_first_seen" "$main_last_seen" "$now")
@@ -1038,7 +1041,7 @@ if [[ -n "$RED_ALERT_CITIES" ]] || [[ -n "$RED_ALERT_MODE" ]]; then
             if [[ -n "$previous_segment" ]]; then
                 alert_segment="${previous_segment}${alert_segment:+ · ${alert_segment#\\n}}"
             fi
-        done < <(jq -c --argjson now "$now" 'del(.concurrent), (.concurrent[]? | select(.display_until_unix >= $now))' "$_alert_state_file" 2>/dev/null)
+        done <<< "$(jq -c --argjson now "$now" 'del(.concurrent), (.concurrent[]? | select(.display_until_unix >= $now))' "$_alert_state_file" 2>/dev/null)"
     fi
 fi
 

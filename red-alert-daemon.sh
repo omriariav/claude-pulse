@@ -265,6 +265,7 @@ cities_match_filter() {
     if [[ "$RED_ALERT_MODE" == "all" ]] || [[ -z "$RED_ALERT_CITIES" ]]; then
         return 0
     fi
+    local filters filter hebrew terms=""
     IFS=',' read -ra filters <<< "$RED_ALERT_CITIES"
     for filter in "${filters[@]}"; do
         filter=$(echo "$filter" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
@@ -302,26 +303,25 @@ cities_match_filter() {
             "givatayim") hebrew="גבעתיים" ;;
             "hod hasharon") hebrew="הוד השרון" ;;
         esac
-        # Check against English city names
-        while IFS= read -r city; do
-            [[ -z "$city" ]] && continue
-            city_lower=$(echo "$city" | tr '[:upper:]' '[:lower:]')
-            if [[ "$city_lower" == *"$filter"* ]]; then
-                return 0
-            fi
-        done <<< "$(echo "$cities_en" | jq -r '.[]?' 2>/dev/null)"
-        # Check against Hebrew city names (mapped or direct)
-        while IFS= read -r city; do
-            [[ -z "$city" ]] && continue
-            if [[ -n "$hebrew" ]] && [[ "$city" == *"$hebrew"* ]]; then
-                return 0
-            fi
-            if [[ "$city" == *"$filter"* ]]; then
-                return 0
-            fi
-        done <<< "$(echo "$cities_he" | jq -r '.[]?' 2>/dev/null)"
+        terms+="${filter}"$'\n'"${hebrew}"$'\n'
     done
-    return 1
+    [[ -n "$terms" ]] || return 1
+    # One awk pass: English names in lower case, a control character that no
+    # cleaned name contains, then Hebrew names. Terms come from the environment
+    # and index() is literal, so no name or filter acts as a pattern or code.
+    {
+        echo "$cities_en" | jq -r '.[]?' 2>/dev/null | tr '[:upper:]' '[:lower:]'
+        printf '\036\n'
+        echo "$cities_he" | jq -r '.[]?' 2>/dev/null
+    } | CITY_TERMS="$terms" LC_ALL=C awk '
+        BEGIN { n = split(ENVIRON["CITY_TERMS"], term, "\n") }
+        $0 == "\036" { hebrew = 1; next }
+        !found && $0 != "" {
+            for (t = 1; t < n; t += 2)
+                if (index($0, term[t]) ||
+                    (hebrew && term[t+1] != "" && index($0, term[t+1]))) { found = 1; break }
+        }
+        END { exit !found }'
 }
 
 # Keep the feed clock separate from the last alert and the statusline heartbeat.
